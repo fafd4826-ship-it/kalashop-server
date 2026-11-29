@@ -1,4 +1,5 @@
 import httpx
+import re
 from config import LOLZTEAM_TOKEN, PROXY_URL
 
 BASE_URL = "https://api.lzt.market"
@@ -20,12 +21,11 @@ async def search_telegram(country: str = None, query: str = None):
     
     all_items = []
     async with get_client() as client:
-        for page in range(1, 4): # Уменьшил до 3 страниц для теста
+        for page in range(1, 4): # 3 страницы для теста
             try:
                 params["page"] = page
                 r = await client.get(f"{BASE_URL}/telegram", headers=HEADERS, params=params)
                 
-                # ВЫВОДИМ ОШИБКУ, ЕСЛИ LOLZ НЕ ОТДАЕТ СПИСОК
                 if r.status_code != 200:
                     print(f"❌ ОШИБКА ПОИСКА LOLZ ({r.status_code}): {r.text}")
                     break
@@ -46,14 +46,16 @@ async def fast_buy(item_id: int, price: float):
             r = await client.post(f"{BASE_URL}/{item_id}/fast-buy", headers=HEADERS, json=payload)
             
             if r.status_code != 200:
+                error_msg = "Неизвестная ошибка"
                 try:
                     error_data = r.json()
-                    errors = error_data.get("errors", [])
-                    if errors:
-                        error_msg = errors[0].replace("<b>", "").replace("</b>", "").replace("<a href=\"market/balance/deposit\">", "").replace("</a>", "")
-                        raise Exception(f"Lolzteam: {error_msg}")
+                    if "errors" in error_data and error_data["errors"]:
+                        error_msg = error_data["errors"][0]
+                        # УДАЛЯЕМ ВСЕ HTML ТЕГИ ИЗ ОШИБКИ
+                        error_msg = re.sub(r'<[^>]+>', '', error_msg)
                 except: pass
-                raise Exception(f"Ошибка API ({r.status_code}): {r.text}")
+                
+                raise Exception(f"{error_msg} (Код {r.status_code})")
             return r.json()
         except httpx.TimeoutException:
             raise Exception("Сервер Lolzteam не ответил вовремя (таймаут).")
