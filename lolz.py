@@ -30,13 +30,13 @@ async def search_telegram(country: str = None, query: str = None):
 async def fast_buy(item_id: int, price: float):
     async with httpx.AsyncClient() as client:
         try:
-            # Некоторые API требуют передавать цену строкой
-            payload = {"price": float(price)}
-            r = await client.post(f"{BASE_URL}/{item_id}/fast-buy", headers=HEADERS, json=payload, timeout=15.0)
+            # Добавляем buy_without_validation = 1
+            payload = {"price": float(price), "buy_without_validation": 1}
+            r = await client.post(f"{BASE_URL}/{item_id}/fast-buy", headers=HEADERS, json=payload, timeout=20.0)
             if r.status_code != 200:
                 if r.status_code == 400: raise Exception("Аккаунт уже продан или изменилась цена.")
-                elif r.status_code == 403: raise Exception("НЕТ ПРАВ (403). Проверь 2FA на Lolzteam и пересоздай токен.")
-                elif r.status_code == 402: raise Exception("НЕДОСТАТОЧНО СРЕДСТВ на балансе Lolzteam.")
+                elif r.status_code == 403: raise Exception("НЕТ ПРАВ (403). Проверь 2FA, права market/payment и пересоздай токен.")
+                elif r.status_code == 402: raise Exception("НЕДОСТАТОЧНО СРЕДСТВ на балансе Маркета.")
                 raise Exception(f"Ошибка API ({r.status_code}): {r.text}")
             return r.json()
         except httpx.TimeoutException:
