@@ -20,16 +20,23 @@ async def search_telegram(country: str = None, query: str = None):
     
     all_items = []
     async with get_client() as client:
-        for page in range(1, 11):
+        for page in range(1, 4): # Уменьшил до 3 страниц для теста
             try:
                 params["page"] = page
                 r = await client.get(f"{BASE_URL}/telegram", headers=HEADERS, params=params)
-                if r.status_code != 200: break
+                
+                # ВЫВОДИМ ОШИБКУ, ЕСЛИ LOLZ НЕ ОТДАЕТ СПИСОК
+                if r.status_code != 200:
+                    print(f"❌ ОШИБКА ПОИСКА LOLZ ({r.status_code}): {r.text}")
+                    break
+                    
                 data = r.json()
                 items = data.get("items", [])
                 if not items: break
                 all_items.extend(items)
-            except: break
+            except Exception as e:
+                print(f"❌ ИСКЛЮЧЕНИЕ ПРИ ПОИСКЕ: {e}")
+                break
     return all_items
 
 async def fast_buy(item_id: int, price: float):
@@ -39,21 +46,14 @@ async def fast_buy(item_id: int, price: float):
             r = await client.post(f"{BASE_URL}/{item_id}/fast-buy", headers=HEADERS, json=payload)
             
             if r.status_code != 200:
-                # Пытаемся достать точную ошибку из ответа Lolzteam
                 try:
                     error_data = r.json()
                     errors = error_data.get("errors", [])
                     if errors:
-                        # Очищаем от HTML тегов, если они есть
                         error_msg = errors[0].replace("<b>", "").replace("</b>", "").replace("<a href=\"market/balance/deposit\">", "").replace("</a>", "")
                         raise Exception(f"Lolzteam: {error_msg}")
-                except:
-                    pass
-                
-                # Если не получилось распарсить, выдаем статус
-                if r.status_code == 402: raise Exception("НЕДОСТАТОЧНО СРЕДСТВ на балансе Маркета.")
+                except: pass
                 raise Exception(f"Ошибка API ({r.status_code}): {r.text}")
-                
             return r.json()
         except httpx.TimeoutException:
             raise Exception("Сервер Lolzteam не ответил вовремя (таймаут).")
