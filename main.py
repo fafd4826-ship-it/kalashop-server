@@ -24,7 +24,6 @@ socket.getaddrinfo = getaddrinfo_ipv4
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 app = FastAPI()
-
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 @app.exception_handler(Exception)
@@ -46,8 +45,13 @@ async def api_catalog(category: str = "all", country: str = None, q: str = None)
 
 async def process_test_buy(user_id, item_id, price, price_rub):
     try:
+        # Проверяем баланс перед покупкой (если он вернулся больше 0)
+        balance = await get_lolz_balance()
+        if balance > 0 and balance < price_rub:
+            await bot.send_message(user_id, f"❌ <b>Недостаточно средств на Lolzteam!</b>\n\nБаланс: {balance}₽\nЦена аккаунта: {price_rub}₽\n\nПожалуйста, выберите аккаунт подешевле или пополните баланс.", parse_mode="HTML")
+            return
+
         await bot.send_message(user_id, f"🧪 <b>ТЕСТОВЫЙ РЕЖИМ</b>\nПокупаю аккаунт ID {item_id}...", parse_mode="HTML")
-        
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
         
         phone = "Скрыт/Ошибка получения"
@@ -57,23 +61,16 @@ async def process_test_buy(user_id, item_id, price, price_rub):
                 phone = item_info.get("telegram_phone") or item_info.get("phone") or item_info.get("login") or "Скрыт"
         except: pass
 
-        kb = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")
-        ]])
-        
-        await bot.send_message(
-            user_id, 
-            f"✅ <b>Аккаунт успешно куплен!</b>\n\n"
-            f"📱 Номер: <code>{phone}</code>\n\n"
-            f"Нажмите кнопку ниже, чтобы запросить код подтверждения.", 
-            reply_markup=kb, 
-            parse_mode="HTML"
-        )
+        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
+        await bot.send_message(user_id, f"✅ <b>Аккаунт успешно куплен!</b>\n\n📱 Номер: <code>{phone}</code>\n\nНажмите кнопку ниже, чтобы запросить код.", reply_markup=kb, parse_mode="HTML")
     except asyncio.TimeoutError:
-         await bot.send_message(user_id, f"❌ <b>Таймаут покупки:</b>\nСервер Lolzteam не ответил за 15 секунд. Попробуйте еще раз.", parse_mode="HTML")
+         await bot.send_message(user_id, f"❌ <b>Таймаут покупки:</b>\nLolzteam не ответил вовремя.", parse_mode="HTML")
     except Exception as e:
         error_msg = str(e)
-        await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam:\n\n{error_msg}")
+        if "Сессия недействительна" in error_msg or "заблокирован" in error_msg:
+            await bot.send_message(user_id, f"❌ <b>Аккаунт оказался нерабочим (мертвая сессия).</b>\nПопробуйте выбрать другой аккаунт в каталоге.", parse_mode="HTML")
+        else:
+            await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam:\n\n{error_msg}")
 
 @app.post("/api/buy")
 async def api_buy(request: Request):
@@ -107,7 +104,6 @@ async def process_get_code(call: types.CallbackQuery):
     except: pass
     
     code = await get_telegram_code(item_id)
-    
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Запросить еще раз", callback_data=f"getcode_{item_id}")]])
     await call.message.edit_text(f"✅ <b>Код получен!</b>\n\nВаш код: <code>{code}</code>", reply_markup=kb, parse_mode="HTML")
 
