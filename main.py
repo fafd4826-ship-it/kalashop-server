@@ -48,7 +48,6 @@ async def process_test_buy(user_id, item_id, price, price_rub):
     try:
         await bot.send_message(user_id, f"🧪 <b>ТЕСТОВЫЙ РЕЖИМ</b>\nПокупаю аккаунт ID {item_id}...", parse_mode="HTML")
         
-        # Ждем не более 15 секунд
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
         
         phone = "Скрыт/Ошибка получения"
@@ -74,7 +73,7 @@ async def process_test_buy(user_id, item_id, price, price_rub):
          await bot.send_message(user_id, f"❌ <b>Таймаут покупки:</b>\nСервер Lolzteam не ответил за 15 секунд. Попробуйте еще раз.", parse_mode="HTML")
     except Exception as e:
         error_msg = str(e)
-        await bot.send_message(user_id, f"❌ <b>ОШИБКА Lolzteam:</b>\n\n<code>{error_msg}</code>", parse_mode="HTML")
+        await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam:\n\n{error_msg}")
 
 @app.post("/api/buy")
 async def api_buy(request: Request):
