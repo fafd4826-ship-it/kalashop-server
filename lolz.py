@@ -21,22 +21,16 @@ async def search_telegram(country: str = None, query: str = None):
     
     all_items = []
     async with get_client() as client:
-        for page in range(1, 4): # 3 страницы для теста
+        for page in range(1, 4):
             try:
                 params["page"] = page
                 r = await client.get(f"{BASE_URL}/telegram", headers=HEADERS, params=params)
-                
-                if r.status_code != 200:
-                    print(f"❌ ОШИБКА ПОИСКА LOLZ ({r.status_code}): {r.text}")
-                    break
-                    
+                if r.status_code != 200: break
                 data = r.json()
                 items = data.get("items", [])
                 if not items: break
                 all_items.extend(items)
-            except Exception as e:
-                print(f"❌ ИСКЛЮЧЕНИЕ ПРИ ПОИСКЕ: {e}")
-                break
+            except: break
     return all_items
 
 async def fast_buy(item_id: int, price: float):
@@ -51,10 +45,8 @@ async def fast_buy(item_id: int, price: float):
                     error_data = r.json()
                     if "errors" in error_data and error_data["errors"]:
                         error_msg = error_data["errors"][0]
-                        # УДАЛЯЕМ ВСЕ HTML ТЕГИ ИЗ ОШИБКИ
-                        error_msg = re.sub(r'<[^>]+>', '', error_msg)
+                        error_msg = re.sub(r'<[^>]+>', '', error_msg) # Убираем HTML теги
                 except: pass
-                
                 raise Exception(f"{error_msg} (Код {r.status_code})")
             return r.json()
         except httpx.TimeoutException:
