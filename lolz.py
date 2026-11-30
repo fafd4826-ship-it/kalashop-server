@@ -83,9 +83,8 @@ async def get_item_info(item_id: int):
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
         try:
-            # ИСПОЛЬЗУЕМ ПРАВИЛЬНЫЙ ЭНДПОИНТ И ПАРАМЕТРЫ
-            payload = {"type": "telegram"} 
-            r = await client.post(f"{BASE_URL}/{item_id}/telegram-code", headers=HEADERS, json=payload)
+            # ИСПРАВЛЕНО: Используем правильный эндпоинт /telegram-login-code
+            r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
             
             if r.status_code != 200: 
                 return f"Ошибка API: {r.text}"
