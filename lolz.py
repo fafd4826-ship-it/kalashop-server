@@ -45,8 +45,10 @@ async def fast_buy(item_id: int, price: float):
                     error_data = r.json()
                     if "errors" in error_data and error_data["errors"]:
                         error_msg = error_data["errors"][0]
-                        error_msg = re.sub(r'<[^>]+>', '', error_msg) # Убираем HTML теги
+                        # Удаляем HTML-теги, чтобы Telegram не падал
+                        error_msg = re.sub(r'<[^>]+>', '', error_msg)
                 except: pass
+                
                 raise Exception(f"{error_msg} (Код {r.status_code})")
             return r.json()
         except httpx.TimeoutException:
@@ -78,7 +80,15 @@ async def get_lolz_balance():
             r = await client.get(f"{BASE_URL}/me", headers=HEADERS)
             if r.status_code == 200:
                 data = r.json()
-                if "user" in data and "balance" in data["user"]:
+                # Берем баланс из массива balances (Баланс для покупки аккаунтов)
+                if "balances" in data and len(data["balances"]) > 0:
+                    for b in data["balances"]:
+                        # Ищем именно баланс для покупки аккаунтов (обычно у него нет кастомного названия)
+                        if b.get("balance_id") and not b.get("custom_title"):
+                            return float(b["balance"])
+                    return float(data["balances"][0]["balance"])
+                # Если массива нет, берем старый формат
+                elif "user" in data and "balance" in data["user"]:
                     return float(data["user"]["balance"])
                 elif "balance" in data:
                     return float(data["balance"])
