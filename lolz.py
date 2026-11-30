@@ -36,7 +36,8 @@ async def search_telegram(country: str = None, query: str = None):
 async def fast_buy(item_id: int, price: float):
     async with get_client() as client:
         try:
-            payload = {"price": float(price), "buy_without_validation": 1}
+            # Убрали buy_without_validation, теперь покупка идет стандартно
+            payload = {"price": float(price)}
             r = await client.post(f"{BASE_URL}/{item_id}/fast-buy", headers=HEADERS, json=payload)
             
             if r.status_code != 200:
@@ -45,7 +46,7 @@ async def fast_buy(item_id: int, price: float):
                     error_data = r.json()
                     if "errors" in error_data and error_data["errors"]:
                         error_msg = error_data["errors"][0]
-                        # Удаляем HTML-теги, чтобы Telegram не падал
+                        # Удаляем HTML-теги
                         error_msg = re.sub(r'<[^>]+>', '', error_msg)
                 except: pass
                 
@@ -83,11 +84,9 @@ async def get_lolz_balance():
                 # Берем баланс из массива balances (Баланс для покупки аккаунтов)
                 if "balances" in data and len(data["balances"]) > 0:
                     for b in data["balances"]:
-                        # Ищем именно баланс для покупки аккаунтов (обычно у него нет кастомного названия)
                         if b.get("balance_id") and not b.get("custom_title"):
                             return float(b["balance"])
                     return float(data["balances"][0]["balance"])
-                # Если массива нет, берем старый формат
                 elif "user" in data and "balance" in data["user"]:
                     return float(data["user"]["balance"])
                 elif "balance" in data:
