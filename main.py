@@ -45,13 +45,13 @@ async def api_catalog(category: str = "all", country: str = None, q: str = None)
 
 async def process_test_buy(user_id, item_id, price, price_rub):
     try:
-        # Проверяем баланс перед покупкой (если он вернулся больше 0)
         balance = await get_lolz_balance()
         if balance > 0 and balance < price_rub:
-            await bot.send_message(user_id, f"❌ <b>Недостаточно средств на Lolzteam!</b>\n\nБаланс: {balance}₽\nЦена аккаунта: {price_rub}₽\n\nПожалуйста, выберите аккаунт подешевле или пополните баланс.", parse_mode="HTML")
+            await bot.send_message(user_id, f"❌ <b>Недостаточно средств на Lolzteam!</b>\n\nБаланс: {balance}₽\nЦена аккаунта: {price_rub}₽\n\nВыберите аккаунт дешевле или пополните баланс.", parse_mode="HTML")
             return
 
         await bot.send_message(user_id, f"🧪 <b>ТЕСТОВЫЙ РЕЖИМ</b>\nПокупаю аккаунт ID {item_id}...", parse_mode="HTML")
+        
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
         
         phone = "Скрыт/Ошибка получения"
@@ -111,7 +111,9 @@ async def balance_checker():
     while True:
         balance = await get_lolz_balance()
         if 0 < balance < 250:
-            try: await bot.send_message(ADMIN_ID, f"⚠️ <b>ВНИМАНИЕ!</b>\nБаланс Lolzteam упал ниже 250₽.\nТекущий баланс: <b>{balance}₽</b>")
+            try: 
+                # Убрали HTML, чтобы не было тегов <b>
+                await bot.send_message(ADMIN_ID, f"⚠️ ВНИМАНИЕ!\nБаланс Lolzteam упал ниже 250₽.\nТекущий баланс: {balance}₽")
             except: pass
         await asyncio.sleep(3600)
 
