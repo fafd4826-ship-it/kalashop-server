@@ -14,6 +14,22 @@ def get_client():
         return httpx.AsyncClient(proxy=PROXY_URL, timeout=20.0)
     return httpx.AsyncClient(timeout=20.0)
 
+# Функция для получения balance_id твоего баланса для покупок
+async def get_balance_id():
+    async with get_client() as client:
+        try:
+            r = await client.get(f"{BASE_URL}/me", headers=HEADERS)
+            if r.status_code == 200:
+                data = r.json()
+                if "user" in data and "balances" in data["user"]:
+                    for b in data["user"]["balances"]:
+                        # Ищем баланс с названием "Баланс для покупки аккаунтов" (или без кастомного имени)
+                        if not b.get("custom_title"):
+                            return b.get("balance_id")
+                return None
+        except:
+            return None
+
 async def search_telegram(country: str = None, query: str = None):
     params = {}
     if country: params["country"] = country
@@ -36,8 +52,15 @@ async def search_telegram(country: str = None, query: str = None):
 async def fast_buy(item_id: int, price: float):
     async with get_client() as client:
         try:
-            # ТЕСТОВАЯ ЦЕНА 1 РУБЛЬ
-            payload = {"price": 1.0} 
+            # Получаем ID баланса для покупок
+            balance_id = await get_balance_id()
+            
+            # Формируем запрос с параметром balance_id
+            payload = {"price": float(price)}
+            if balance_id:
+                payload["balance_id"] = balance_id
+                print(f"Используем balance_id: {balance_id}") # Выведет в логи Render
+
             r = await client.post(f"{BASE_URL}/{item_id}/fast-buy", headers=HEADERS, json=payload)
             
             if r.status_code != 200:
@@ -79,15 +102,12 @@ async def get_lolz_balance():
             r = await client.get(f"{BASE_URL}/me", headers=HEADERS)
             if r.status_code == 200:
                 data = r.json()
-                if "balances" in data and len(data["balances"]) > 0:
-                    for b in data["balances"]:
-                        if b.get("balance_id") and not b.get("custom_title"):
+                if "user" in data and "balances" in data["user"]:
+                    for b in data["user"]["balances"]:
+                        if not b.get("custom_title"):
                             return float(b["balance"])
-                    return float(data["balances"][0]["balance"])
                 elif "user" in data and "balance" in data["user"]:
                     return float(data["user"]["balance"])
-                elif "balance" in data:
-                    return float(data["balance"])
             return 0.0
         except:
             return 0.0
