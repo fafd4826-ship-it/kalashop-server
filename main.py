@@ -11,7 +11,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from catalog import CATALOG, start_scheduler, refresh
 from config import BOT_TOKEN, WEBAPP_URL, ADMIN_ID
-from db import add_purchase, get_all_users, save_username
+from db import get_user, update_balance, add_purchase, get_user_purchases, create_promo, use_promo, get_all_users
 from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_item_info
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,34 +43,28 @@ async def api_catalog(category: str = "all", country: str = None, q: str = None)
     if q: items = [i for i in items if q.lower() in (i["description"] or "").lower()]
     return {"items": items}
 
-async def process_test_buy(user_id, item_id, price, price_rub):
+async def process_test_buy(user_id, item_id, price, price_rub, username):
     try:
         balance = await get_lolz_balance()
         if balance > 0 and balance < price_rub:
-            await bot.send_message(user_id, f"❌ <b>Недостаточно средств на Lolzteam!</b>\n\nБаланс: {balance}₽\nЦена аккаунта: {price_rub}₽\n\nВыберите аккаунт дешевле или пополните баланс.", parse_mode="HTML")
+            await bot.send_message(user_id, f"❌ <b>Недостаточно средств на Lolzteam!</b>\n\nБаланс: {balance}₽\nЦена аккаунта: {price_rub}₽", parse_mode="HTML")
             return
 
         await bot.send_message(user_id, f"🧪 <b>ТЕСТОВЫЙ РЕЖИМ</b>\nПокупаю аккаунт ID {item_id}...", parse_mode="HTML")
-        
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
         
-        phone = "Скрыт/Ошибка получения"
+        phone = "Скрыт"
         try:
             item_info = await asyncio.wait_for(get_item_info(item_id), timeout=5.0)
-            if item_info:
-                phone = item_info.get("telegram_phone") or item_info.get("phone") or item_info.get("login") or "Скрыт"
+            if item_info: phone = item_info.get("telegram_phone") or item_info.get("phone") or "Скрыт"
         except: pass
+
+        add_purchase(user_id, username, item_id, price, phone)
 
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
         await bot.send_message(user_id, f"✅ <b>Аккаунт успешно куплен!</b>\n\n📱 Номер: <code>{phone}</code>\n\nНажмите кнопку ниже, чтобы запросить код.", reply_markup=kb, parse_mode="HTML")
-    except asyncio.TimeoutError:
-         await bot.send_message(user_id, f"❌ <b>Таймаут покупки:</b>\nLolzteam не ответил вовремя.", parse_mode="HTML")
     except Exception as e:
-        error_msg = str(e)
-        if "Сессия недействительна" in error_msg or "заблокирован" in error_msg:
-            await bot.send_message(user_id, f"❌ <b>Аккаунт оказался нерабочим (мертвая сессия).</b>\nПопробуйте выбрать другой аккаунт в каталоге.", parse_mode="HTML")
-        else:
-            await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam:\n\n{error_msg}")
+        await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam:\n\n{str(e)}")
 
 @app.post("/api/buy")
 async def api_buy(request: Request):
@@ -79,41 +73,41 @@ async def api_buy(request: Request):
         user_id = data.get("user_id")
         item_id = int(data.get("item_id"))
         price = int(data.get("price"))
+        username = data.get("username", "unknown")
     except:
         return {"error": "invalid_data", "msg": "Неверный формат данных"}
     
     item = next((i for i in CATALOG if i["item_id"] == item_id), None)
     if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
 
-    asyncio.create_task(process_test_buy(user_id, item_id, price, item["price_rub"]))
+    asyncio.create_task(process_test_buy(user_id, item_id, price, item["price_rub"], username))
     return {"success": True, "status": "processing"}
-
-@dp.message(Command("testbuy"))
-async def cmd_testbuy(m: types.Message):
-    if m.from_user.id != ADMIN_ID: return
-    if not CATALOG: return await m.answer("Каталог пуст.")
-    item = CATALOG[0]
-    await m.answer(f"Пробую купить аккаунт ID: {item['item_id']}...")
-    asyncio.create_task(process_test_buy(m.from_user.id, item["item_id"], item["price_stars"], item["price_rub"]))
 
 @dp.callback_query(F.data.startswith("getcode_"))
 async def process_get_code(call: types.CallbackQuery):
     await call.answer("Запрашиваю код...")
     item_id = int(call.data.split("_")[1])
+    
+    old_text = call.message.html_text
+    if "<b>Код:</b>" in old_text:
+        old_text = old_text.split("<b>Код:</b>")[0].strip()
+    
     try: await call.message.edit_text("⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
     except: pass
     
     code = await get_telegram_code(item_id)
+    
+    new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Запросить еще раз", callback_data=f"getcode_{item_id}")]])
-    await call.message.edit_text(f"✅ <b>Код получен!</b>\n\nВаш код: <code>{code}</code>", reply_markup=kb, parse_mode="HTML")
+    
+    try: await call.message.edit_text(new_text, reply_markup=kb, parse_mode="HTML")
+    except: pass
 
 async def balance_checker():
     while True:
         balance = await get_lolz_balance()
         if 0 < balance < 250:
-            try: 
-                # Убрали HTML, чтобы не было тегов <b>
-                await bot.send_message(ADMIN_ID, f"⚠️ ВНИМАНИЕ!\nБаланс Lolzteam упал ниже 250₽.\nТекущий баланс: {balance}₽")
+            try: await bot.send_message(ADMIN_ID, f"⚠️ ВНИМАНИЕ!\nБаланс Lolzteam упал ниже 250₽.\nТекущий баланс: {balance}₽")
             except: pass
         await asyncio.sleep(3600)
 
@@ -127,66 +121,133 @@ async def on_start():
 class UserState(StatesGroup):
     waiting_promo = State()
     waiting_review = State()
+    admin_waiting_promo_code = State()
     admin_waiting_promo_amount = State()
+    admin_waiting_promo_uses = State()
     admin_broadcast = State()
 
 def get_main_kb(user_id):
     kb = [
         [KeyboardButton(text="🛒 Каталог", web_app=WebAppInfo(url=WEBAPP_URL))],
-        [KeyboardButton(text="🎟 Промокоды"), KeyboardButton(text="📜 Правила")],
-        [KeyboardButton(text="🆘 Поддержка")]
+        [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="🎟 Промокоды")],
+        [KeyboardButton(text="📜 Правила"), KeyboardButton(text="🆘 Поддержка")]
     ]
     if user_id == ADMIN_ID: kb.append([KeyboardButton(text="👑 Админка")])
     return ReplyKeyboardMarkup(resize_keyboard=True, keyboard=kb)
 
 @dp.message(Command("start"))
 async def start(m: types.Message):
-    save_username(m.from_user.id, m.from_user.username)
+    get_user(m.from_user.id)
     text = "👋 <b>Добро пожаловать в магазин аккаунтов от Калашовского!</b>"
     photo_url = "https://raw.githubusercontent.com/fafd4826-ship-it/kalashop-web/main/IMG_20261125_234930_839.jpg"
     await m.answer_photo(photo=photo_url, caption=text, reply_markup=get_main_kb(m.from_user.id), parse_mode="HTML")
 
-@dp.message(Command("check"))
-async def check_balance_cmd(m: types.Message):
-    if m.from_user.id != ADMIN_ID: return
-    await m.answer("⏳ Запрашиваю баланс у Lolzteam...")
-    balance = await get_lolz_balance()
-    await m.answer(f"Текущий баланс по API: <b>{balance}₽</b>", parse_mode="HTML")
+@dp.message(F.text == "👤 Профиль")
+async def profile(m: types.Message):
+    user = get_user(m.from_user.id)
+    text = (
+        f"👤 <b>Ваш профиль</b>\n\n"
+        f"🆔 ID: <code>{m.from_user.id}</code>\n"
+        f"👤 Юзернейм: @{m.from_user.username or 'нет'}\n"
+        f"💳 Баланс: <b>{user.get('balance', 0)} ⭐</b>"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📦 Мои аккаунты", callback_data="my_accounts")]])
+    await m.answer(text, reply_markup=kb, parse_mode="HTML")
 
-@dp.pre_checkout_query()
-async def pre_checkout(query: PreCheckoutQuery): 
-    await bot.answer_pre_checkout_query(query.id, ok=True)
-
-@dp.message(F.successful_payment)
-async def success_pay(m: types.Message):
-    await m.answer("Оплата получена, но магазин временно в тестовом режиме.")
-
-@dp.callback_query(F.data == "leave_review")
-async def ask_review(call: types.CallbackQuery, state: FSMContext):
-    await state.set_state(UserState.waiting_review)
-    await call.message.answer("Напишите ваш отзыв одним сообщением:")
+@dp.callback_query(F.data == "my_accounts")
+async def my_accounts(call: types.CallbackQuery):
+    purchases = get_user_purchases(call.from_user.id)
+    if not purchases:
+        return await call.message.answer("У вас пока нет купленных аккаунтов.")
+    
+    buttons = []
+    for idx, p in enumerate(purchases):
+        buttons.append([InlineKeyboardButton(text=f"{idx+1}. {p['phone']}", callback_data=f"acc_{p['item_id']}_{p['phone']}")])
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=buttons)
+    await call.message.edit_text("📦 <b>Ваши аккаунты:</b>\nВыберите аккаунт, чтобы получить код.", reply_markup=kb, parse_mode="HTML")
     await call.answer()
 
-@dp.message(UserState.waiting_review)
-async def process_review(m: types.Message, state: FSMContext):
+@dp.callback_query(F.data.startswith("acc_"))
+async def account_details(call: types.CallbackQuery):
+    parts = call.data.split("_")
+    item_id = int(parts[1])
+    phone = parts[2]
+    
+    text = f"✅ <b>Информация об аккаунте</b>\n\n📱 Номер: <code>{phone}</code>"
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
+    await call.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+    await call.answer()
+
+@dp.message(F.text == "🎟 Промокоды")
+async def promocodes(m: types.Message):
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⚙️ Ввести промокод", callback_data="enter_promo")]])
+    await m.answer("Введите промокод, чтобы получить звезды:", reply_markup=kb)
+
+@dp.callback_query(F.data == "enter_promo")
+async def enter_promo(call: types.CallbackQuery, state: FSMContext):
+    await state.set_state(UserState.waiting_promo)
+    await call.message.answer("Отправьте промокод в чат:")
+    await call.answer()
+
+@dp.message(UserState.waiting_promo)
+async def process_promo(m: types.Message, state: FSMContext):
+    amount = use_promo(m.text)
     await state.clear()
-    if m.text:
-        review_text = f"⭐ <b>Новый отзыв!</b>\n\nОт: @{m.from_user.username or m.from_user.first_name}\n\n{m.text}"
-        try:
-            await bot.send_message("@otzivikalasovshkogo", review_text, parse_mode="HTML")
-            await m.answer("✅ Спасибо! Ваш отзыв отправлен в наш канал.", reply_markup=get_main_kb(m.from_user.id))
-        except Exception as e:
-            await m.answer("✅ Спасибо за отзыв! (Ошибка отправки в канал)", reply_markup=get_main_kb(m.from_user.id))
+    if amount:
+        update_balance(m.from_user.id, amount)
+        await m.answer(f"✅ Промокод активирован! Вы получили {amount} ⭐", reply_markup=get_main_kb(m.from_user.id))
+    else:
+        await m.answer("❌ Неверный или уже использованный промокод.", reply_markup=get_main_kb(m.from_user.id))
 
 @dp.message(F.text == "👑 Админка")
 async def admin_panel(m: types.Message):
     if m.from_user.id != ADMIN_ID: return
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📢 Сделать рассылку", callback_data="admin_broadcast")],
-        [InlineKeyboardButton(text="🎟 Создать промокод", callback_data="admin_create_promo")],
-        [InlineKeyboardButton(text="📊 История покупок", callback_data="admin_history")]
+        [InlineKeyboardButton(text="🎟 Создать промокод", callback_data="admin_create_promo")]
     ])
     await m.answer("👑 <b>Панель владельца</b>", reply_markup=kb, parse_mode="HTML")
+
+@dp.callback_query(F.data == "admin_create_promo")
+async def admin_promo_start(call: types.CallbackQuery, state: FSMContext):
+    if call.from_user.id != ADMIN_ID: return
+    await state.set_state(UserState.admin_waiting_promo_code)
+    await call.message.answer("Введите текст промокода (например, KALASHOP):")
+    await call.answer()
+
+@dp.message(UserState.admin_waiting_promo_code)
+async def admin_promo_code(m: types.Message, state: FSMContext):
+    if m.from_user.id != ADMIN_ID: return
+    await state.update_data(promo_code=m.text.upper())
+    await state.set_state(UserState.admin_waiting_promo_amount)
+    await m.answer("Введите количество звезд за активацию промокода:")
+
+@dp.message(UserState.admin_waiting_promo_amount)
+async def admin_promo_amount(m: types.Message, state: FSMContext):
+    if m.from_user.id != ADMIN_ID: return
+    try:
+        amount = int(m.text)
+        await state.update_data(promo_amount=amount)
+        await state.set_state(UserState.admin_waiting_promo_uses)
+        await m.answer("Введите количество активаций (например, 1000):")
+    except:
+        await m.answer("Введите число.")
+
+@dp.message(UserState.admin_waiting_promo_uses)
+async def admin_promo_uses(m: types.Message, state: FSMContext):
+    if m.from_user.id != ADMIN_ID: return
+    try:
+        uses = int(m.text)
+        data = await state.get_data()
+        code = data.get("promo_code")
+        amount = data.get("promo_amount")
+        
+        create_promo(code, amount, uses)
+        await state.clear()
+        await m.answer(f"✅ Промокод создан!\n\nКод: <code>{code}</code>\nЗвезд: {amount}\nАктиваций: {uses}", parse_mode="HTML", reply_markup=get_main_kb(m.from_user.id))
+    except:
+        await m.answer("Введите число.")
 
 @dp.callback_query(F.data == "admin_broadcast")
 async def start_broadcast(call: types.CallbackQuery, state: FSMContext):
@@ -210,57 +271,22 @@ async def process_broadcast(m: types.Message, state: FSMContext):
         except: pass
     await m.answer(f"✅ Рассылка завершена!\nДоставлено: {success} из {len(users)}", reply_markup=get_main_kb(m.from_user.id))
 
-@dp.callback_query(F.data == "admin_create_promo")
-async def admin_promo(call: types.CallbackQuery, state: FSMContext):
-    if call.from_user.id != ADMIN_ID: return
-    await state.set_state(UserState.admin_waiting_promo_amount)
-    await call.message.answer("Введите количество звезд для промокода:")
-    await call.answer()
-
-@dp.message(UserState.admin_waiting_promo_amount)
-async def admin_process_promo(m: types.Message, state: FSMContext):
+@dp.message(Command("check"))
+async def check_balance_cmd(m: types.Message):
     if m.from_user.id != ADMIN_ID: return
-    from db import add_promo
-    try:
-        amount = int(m.text)
-        code = f"KALA{amount}_{m.from_user.id % 1000}"
-        add_promo(code, amount)
-        await state.clear()
-        await m.answer(f"✅ Промокод создан: <code>{code}</code>\nДает: {amount} ⭐", parse_mode="HTML")
-    except: await m.answer("Ошибка. Введите число.")
+    await m.answer("⏳ Запрашиваю баланс у Lolzteam...")
+    balance = await get_lolz_balance()
+    await m.answer(f"Текущий баланс по API: <b>{balance}₽</b>", parse_mode="HTML")
 
-@dp.callback_query(F.data == "admin_history")
-async def admin_history(call: types.CallbackQuery):
-    if call.from_user.id != ADMIN_ID: return
-    from db import load_json, PURCHASES_FILE
-    history = load_json(PURCHASES_FILE)
-    if not history or not isinstance(history, list): return await call.message.answer("История пуста.")
-    text = "📊 <b>Последние 10 покупок:</b>\n\n"
-    for item in history[-10:]: text += f"👤 @{item['buyer_username']} купил ID {item['item_id']} за {item['price']} ⭐ ({item['date']})\n"
-    await call.message.answer(text, parse_mode="HTML")
-    await call.answer()
+@dp.pre_checkout_query()
+async def pre_checkout(query: PreCheckoutQuery): 
+    await bot.answer_pre_checkout_query(query.id, ok=True)
 
-@dp.message(F.text == "🎟 Промокоды")
-async def promocodes(m: types.Message):
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⚙️ Ввести промокод", callback_data="enter_promo")]])
-    await m.answer("Введите промокод, чтобы получить звезды:", reply_markup=kb)
-
-@dp.callback_query(F.data == "enter_promo")
-async def enter_promo(call: types.CallbackQuery, state: FSMContext):
-    await state.set_state(UserState.waiting_promo)
-    await call.message.answer("Отправьте промокод в чат:")
-    await call.answer()
-
-@dp.message(UserState.waiting_promo)
-async def process_promo(m: types.Message, state: FSMContext):
-    from db import use_promo, update_balance
-    amount = use_promo(m.text)
-    await state.clear()
-    if amount:
-        update_balance(m.from_user.id, amount)
-        await m.answer(f"✅ Промокод активирован! Вы получили {amount} ⭐", reply_markup=get_main_kb(m.from_user.id))
-    else:
-        await m.answer("❌ Неверный или уже использованный промокод.", reply_markup=get_main_kb(m.from_user.id))
+@dp.message(F.successful_payment)
+async def success_pay(m: types.Message):
+    amount = m.successful_payment.total_amount
+    update_balance(m.from_user.id, amount)
+    await m.answer(f"✅ Баланс пополнен на {amount} ⭐", reply_markup=get_main_kb(m.from_user.id))
 
 @dp.message(F.text == "📜 Правила")
 async def rules(m: types.Message):
