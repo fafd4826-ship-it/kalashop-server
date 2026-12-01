@@ -1,8 +1,9 @@
 from pymongo import MongoClient
 from config import MONGO_URL
 import datetime
+import certifi
 
-client = MongoClient(MONGO_URL)
+client = MongoClient(MONGO_URL, tlsCAFile=certifi.where())
 db = client['kalashop']
 users_col = db['users']
 promos_col = db['promos']
@@ -11,12 +12,18 @@ def get_user(user_id):
     uid = str(user_id)
     user = users_col.find_one({"_id": uid})
     if not user:
-        user = {"_id": uid, "balance": 0, "purchases": []}
+        user = {"_id": uid, "balance": 0, "purchases": [], "referrals": [], "referred_by": None, "referral_earnings": 0}
         users_col.insert_one(user)
     return user
 
 def update_balance(user_id, amount):
     users_col.update_one({"_id": str(user_id)}, {"$inc": {"balance": amount}}, upsert=True)
+
+def add_referral(user_id, referrer_id):
+    # Записываем, кто пригласил
+    users_col.update_one({"_id": str(user_id)}, {"$set": {"referred_by": str(referrer_id)}})
+    # Добавляем юзера в список рефералов пригласившего
+    users_col.update_one({"_id": str(referrer_id)}, {"$push": {"referrals": str(user_id)}})
 
 def add_purchase(user_id, username, item_id, price, phone):
     purchase = {
@@ -25,6 +32,15 @@ def add_purchase(user_id, username, item_id, price, phone):
     }
     users_col.update_one({"_id": str(user_id)}, {"$push": {"purchases": purchase}}, upsert=True)
     users_col.update_one({"_id": str(user_id)}, {"$set": {"username": username}})
+    
+    # Начисляем 2% рефереру
+    user = get_user(user_id)
+    referrer = user.get("referred_by")
+    if referrer:
+        bonus = round(price * 0.02)
+        if bonus > 0:
+            update_balance(referrer, bonus)
+            users_col.update_one({"_id": str(referrer)}, {"$inc": {"referral_earnings": bonus}})
 
 def get_user_purchases(user_id):
     user = get_user(user_id)
