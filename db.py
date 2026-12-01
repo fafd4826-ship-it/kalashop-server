@@ -1,77 +1,45 @@
-import json
-import os
+from pymongo import MongoClient
+from config import MONGO_URL
 import datetime
 
-USERS_FILE = "users.json"
-PROMOS_FILE = "promos.json"
-PURCHASES_FILE = "purchases.json"
-NAMES_FILE = "usernames.json"
+client = MongoClient(MONGO_URL)
+db = client['kalashop']
+users_col = db['users']
+promos_col = db['promos']
 
-def load_json(filename):
-    if not os.path.exists(filename): return {}
-    with open(filename, "r") as f:
-        try: return json.load(f)
-        except: return {}
-
-def save_json(filename, data):
-    with open(filename, "w") as f:
-        json.dump(data, f, indent=4)
-
-def get_balance(user_id):
-    db = load_json(USERS_FILE)
-    return db.get(str(user_id), 0)
+def get_user(user_id):
+    uid = str(user_id)
+    user = users_col.find_one({"_id": uid})
+    if not user:
+        user = {"_id": uid, "balance": 0, "purchases": []}
+        users_col.insert_one(user)
+    return user
 
 def update_balance(user_id, amount):
-    db = load_json(USERS_FILE)
-    uid = str(user_id)
-    db[uid] = db.get(uid, 0) + amount
-    save_json(USERS_FILE, db)
+    users_col.update_one({"_id": str(user_id)}, {"$inc": {"balance": amount}}, upsert=True)
 
-# ИСПРАВЛЕНО: Теперь при старте юзер добавляется в базу для рассылки
-def save_username(user_id, username):
-    # Добавляем в общую базу (даже если баланс 0)
-    db = load_json(USERS_FILE)
-    if str(user_id) not in db:
-        db[str(user_id)] = 0
-        save_json(USERS_FILE, db)
-        
-    # Сохраняем юзернейм для переводов
-    if username:
-        ndb = load_json(NAMES_FILE)
-        ndb[username.lower()] = user_id
-        save_json(NAMES_FILE, ndb)
+def add_purchase(user_id, username, item_id, price, phone):
+    purchase = {
+        "item_id": item_id, "price": price, "phone": phone,
+        "date": datetime.datetime.now().strftime("%d.%m.%Y %H:%M")
+    }
+    users_col.update_one({"_id": str(user_id)}, {"$push": {"purchases": purchase}}, upsert=True)
+    users_col.update_one({"_id": str(user_id)}, {"$set": {"username": username}})
 
-def get_id_by_username(username):
-    db = load_json(NAMES_FILE)
-    return db.get(username.lower().replace("@", ""))
+def get_user_purchases(user_id):
+    user = get_user(user_id)
+    return user.get("purchases", [])
 
-def get_all_users():
-    db = load_json(USERS_FILE)
-    return list(db.keys())
-
-def add_promo(code, amount):
-    db = load_json(PROMOS_FILE)
-    db[code.upper()] = {"amount": amount, "uses_left": 1}
-    save_json(PROMOS_FILE, db)
+def create_promo(code, amount, uses):
+    promos_col.update_one({"_id": code.upper()}, {"$set": {"amount": amount, "uses_left": uses}}, upsert=True)
 
 def use_promo(code):
-    db = load_json(PROMOS_FILE)
     code = code.upper()
-    if code in db and db[code]["uses_left"] > 0:
-        amount = db[code]["amount"]
-        del db[code]
-        save_json(PROMOS_FILE, db)
-        return amount
+    promo = promos_col.find_one({"_id": code})
+    if promo and promo["uses_left"] > 0:
+        promos_col.update_one({"_id": code}, {"$inc": {"uses_left": -1}})
+        return promo["amount"]
     return None
 
-def add_purchase(buyer_id, buyer_username, item_id, price):
-    db = load_json(PURCHASES_FILE)
-    if not isinstance(db, list): db = []
-    db.append({
-        "buyer_id": buyer_id,
-        "buyer_username": buyer_username,
-        "item_id": item_id,
-        "price": price,
-        "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    })
-    save_json(PURCHASES_FILE, db)
+def get_all_users():
+    return [user["_id"] for user in users_col.find({})]
