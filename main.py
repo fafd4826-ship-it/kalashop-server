@@ -88,13 +88,16 @@ async def process_get_code(call: types.CallbackQuery):
     await call.answer("Запрашиваю код...")
     item_id = int(call.data.split("_")[1])
     
+    # Оставляем старый текст (номер телефона)
     old_text = call.message.html_text
     if "<b>Код:</b>" in old_text:
         old_text = old_text.split("<b>Код:</b>")[0].strip()
     
-    try: await call.message.edit_text("⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
+    try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
     except: pass
     
+    # Ждем 5 секунд перед запросом
+    await asyncio.sleep(5)
     code = await get_telegram_code(item_id)
     
     new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
