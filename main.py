@@ -5,13 +5,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, LabeledPrice, PreCheckoutQuery
-from aiogram.filters import Command
+from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from catalog import CATALOG, start_scheduler, refresh
 from config import BOT_TOKEN, WEBAPP_URL, ADMIN_ID
-from db import get_user, update_balance, add_purchase, get_user_purchases, create_promo, use_promo, get_all_users
+from db import get_user, update_balance, add_purchase, get_user_purchases, create_promo, use_promo, get_all_users, add_referral
 from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_item_info
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,14 +43,37 @@ async def api_catalog(category: str = "all", country: str = None, q: str = None)
     if q: items = [i for i in items if q.lower() in (i["description"] or "").lower()]
     return {"items": items}
 
-async def process_test_buy(user_id, item_id, price, price_rub, username):
+@app.post("/api/buy")
+async def api_buy(request: Request):
     try:
-        balance = await get_lolz_balance()
-        if balance > 0 and balance < price_rub:
-            await bot.send_message(user_id, f"❌ <b>Недостаточно средств на Lolzteam!</b>\n\nБаланс: {balance}₽\nЦена аккаунта: {price_rub}₽", parse_mode="HTML")
-            return
+        data = await request.json()
+        user_id = data.get("user_id")
+        item_id = int(data.get("item_id"))
+        price = int(data.get("price"))
+        username = data.get("username", "unknown")
+    except:
+        return {"error": "invalid_data", "msg": "Неверный формат данных"}
+    
+    user = get_user(user_id)
+    balance = user.get("balance", 0)
+    
+    # Проверка баланса пользователя
+    if balance < price:
+        return {"error": "no_money", "msg": f"Недостаточно средств. Ваш баланс: {balance} ⭐. Пополните баланс в Профиле."}
+    
+    item = next((i for i in CATALOG if i["item_id"] == item_id), None)
+    if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
 
-        await bot.send_message(user_id, f"🧪 <b>ТЕСТОВЫЙ РЕЖИМ</b>\nПокупаю аккаунт ID {item_id}...", parse_mode="HTML")
+    # Списываем звезды с баланса
+    update_balance(user_id, -price)
+    
+    # Запускаем покупку в фоне (реальную, без теста)
+    asyncio.create_task(process_buy(user_id, item_id, price, item["price_rub"], username))
+    return {"success": True, "status": "processing"}
+
+async def process_buy(user_id, item_id, price, price_rub, username):
+    try:
+        await bot.send_message(user_id, f"⏳ <b>Покупаю аккаунт...</b>\nID: {item_id}. Подождите.", parse_mode="HTML")
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
         
         phone = "Скрыт"
@@ -64,31 +87,15 @@ async def process_test_buy(user_id, item_id, price, price_rub, username):
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
         await bot.send_message(user_id, f"✅ <b>Аккаунт успешно куплен!</b>\n\n📱 Номер: <code>{phone}</code>\n\nНажмите кнопку ниже, чтобы запросить код.", reply_markup=kb, parse_mode="HTML")
     except Exception as e:
-        await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam:\n\n{str(e)}")
-
-@app.post("/api/buy")
-async def api_buy(request: Request):
-    try:
-        data = await request.json()
-        user_id = data.get("user_id")
-        item_id = int(data.get("item_id"))
-        price = int(data.get("price"))
-        username = data.get("username", "unknown")
-    except:
-        return {"error": "invalid_data", "msg": "Неверный формат данных"}
-    
-    item = next((i for i in CATALOG if i["item_id"] == item_id), None)
-    if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
-
-    asyncio.create_task(process_test_buy(user_id, item_id, price, item["price_rub"], username))
-    return {"success": True, "status": "processing"}
+        # Возврат средств при ошибке Lolzteam
+        update_balance(user_id, price)
+        await bot.send_message(user_id, f"❌ ОШИБКА: {str(e)}\n\n⭐ {price} звезд возвращены на ваш баланс.")
 
 @dp.callback_query(F.data.startswith("getcode_"))
 async def process_get_code(call: types.CallbackQuery):
     await call.answer("Запрашиваю код...")
     item_id = int(call.data.split("_")[1])
     
-    # Оставляем старый текст (номер телефона)
     old_text = call.message.html_text
     if "<b>Код:</b>" in old_text:
         old_text = old_text.split("<b>Код:</b>")[0].strip()
@@ -96,7 +103,6 @@ async def process_get_code(call: types.CallbackQuery):
     try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
     except: pass
     
-    # Ждем 5 секунд перед запросом
     await asyncio.sleep(5)
     code = await get_telegram_code(item_id)
     
@@ -138,8 +144,17 @@ def get_main_kb(user_id):
     if user_id == ADMIN_ID: kb.append([KeyboardButton(text="👑 Админка")])
     return ReplyKeyboardMarkup(resize_keyboard=True, keyboard=kb)
 
-@dp.message(Command("start"))
+@dp.message(CommandStart())
 async def start(m: types.Message):
+    args = m.text.split()
+    if len(args) > 1 and args[1].startswith("ref"):
+        referrer_id = args[1].replace("ref", "")
+        user = get_user(m.from_user.id)
+        if not user.get("referred_by") and str(m.from_user.id) != referrer_id:
+            add_referral(m.from_user.id, referrer_id)
+            try: await bot.send_message(referrer_id, f"🎉 По вашей ссылке зарегистрировался новый пользователь! Вы будете получать 2% с его покупок.")
+            except: pass
+
     get_user(m.from_user.id)
     text = "👋 <b>Добро пожаловать в магазин аккаунтов от Калашовского!</b>"
     photo_url = "https://raw.githubusercontent.com/fafd4826-ship-it/kalashop-web/main/IMG_20261125_234930_839.jpg"
@@ -148,14 +163,57 @@ async def start(m: types.Message):
 @dp.message(F.text == "👤 Профиль")
 async def profile(m: types.Message):
     user = get_user(m.from_user.id)
+    ref_link = f"https://t.me/{(await bot.get_me()).username}?start=ref{m.from_user.id}"
+    
+    ref_count = len(user.get("referrals", []))
+    ref_earnings = user.get("referral_earnings", 0)
+    
     text = (
         f"👤 <b>Ваш профиль</b>\n\n"
         f"🆔 ID: <code>{m.from_user.id}</code>\n"
         f"👤 Юзернейм: @{m.from_user.username or 'нет'}\n"
-        f"💳 Баланс: <b>{user.get('balance', 0)} ⭐</b>"
+        f"💳 Баланс: <b>{user.get('balance', 0)} ⭐</b>\n\n"
+        f"🔗 <b>Ваша реф. ссылка:</b>\n<code>{ref_link}</code>\n"
+        f"👥 Приглашено: {ref_count} чел.\n"
+        f"💰 Заработано с рефералов: <b>{ref_earnings} ⭐</b> (2% с покупок)"
     )
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📦 Мои аккаунты", callback_data="my_accounts")]])
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💳 Пополнить баланс", callback_data="deposit")],
+        [InlineKeyboardButton(text="📦 Мои аккаунты", callback_data="my_accounts")]
+    ])
     await m.answer(text, reply_markup=kb, parse_mode="HTML")
+
+@dp.callback_query(F.data == "deposit")
+async def deposit_start(call: types.CallbackQuery, state: FSMContext):
+    await state.set_state(UserState.waiting_promo) 
+    await call.message.answer("Введите сумму пополнения в звездах (например, 100):")
+    await call.answer()
+
+@dp.message(UserState.waiting_promo)
+async def process_deposit_amount(m: types.Message, state: FSMContext):
+    try:
+        amount = int(m.text)
+        if amount < 1: raise ValueError
+        await state.clear()
+        await bot.send_invoice(
+            chat_id=m.chat.id, title="Пополнение баланса",
+            description=f"Пополнение на {amount} Stars",
+            payload=f"dep_{amount}", provider_token="", currency="XTR", 
+            prices=[LabeledPrice(label="Пополнение", amount=amount)]
+        )
+    except:
+        await m.answer("Введите корректное число больше 0.")
+
+@dp.pre_checkout_query()
+async def pre_checkout(query: PreCheckoutQuery): 
+    await bot.answer_pre_checkout_query(query.id, ok=True)
+
+@dp.message(F.successful_payment)
+async def success_pay(m: types.Message):
+    amount = m.successful_payment.total_amount
+    update_balance(m.from_user.id, amount)
+    await m.answer(f"✅ Баланс успешно пополнен на {amount} ⭐", reply_markup=get_main_kb(m.from_user.id))
 
 @dp.callback_query(F.data == "my_accounts")
 async def my_accounts(call: types.CallbackQuery):
@@ -189,11 +247,11 @@ async def promocodes(m: types.Message):
 
 @dp.callback_query(F.data == "enter_promo")
 async def enter_promo(call: types.CallbackQuery, state: FSMContext):
-    await state.set_state(UserState.waiting_promo)
+    await state.set_state(UserState.waiting_review) 
     await call.message.answer("Отправьте промокод в чат:")
     await call.answer()
 
-@dp.message(UserState.waiting_promo)
+@dp.message(UserState.waiting_review)
 async def process_promo(m: types.Message, state: FSMContext):
     amount = use_promo(m.text)
     await state.clear()
@@ -281,44 +339,28 @@ async def check_balance_cmd(m: types.Message):
     balance = await get_lolz_balance()
     await m.answer(f"Текущий баланс по API: <b>{balance}₽</b>", parse_mode="HTML")
 
-@dp.pre_checkout_query()
-async def pre_checkout(query: PreCheckoutQuery): 
-    await bot.answer_pre_checkout_query(query.id, ok=True)
-
-@dp.message(F.successful_payment)
-async def success_pay(m: types.Message):
-    amount = m.successful_payment.total_amount
-    update_balance(m.from_user.id, amount)
-    await m.answer(f"✅ Баланс пополнен на {amount} ⭐", reply_markup=get_main_kb(m.from_user.id))
-
 @dp.message(F.text == "📜 Правила")
 async def rules(m: types.Message):
     text = (
         "⚠️ <b>ПРАВИЛА МАГАЗИНА KALASHOP</b>\n\n"
         "1️⃣ <b>Общие положения</b>\n"
         "• Оплата происходит исключительно в Telegram Stars (⭐).\n"
-        "• Совершая покупку, вы автоматически соглашаетесь с данными правилами.\n"
-        "• Пополнение баланса и покупка аккаунтов — это разные вещи. Баланс не возвращается, если вы передумали.\n\n"
-        
+        "• Совершая покупку, вы автоматически соглашаетесь с данными правилами.\n\n"
         "2️⃣ <b>Гарантия и возврат (ВАЖНО)</b>\n"
         "• На все аккаунты действует гарантия <b>24 часа</b> с момента покупки.\n"
         "• <b>Аккаунты дешевле 100 звезд:</b> Возврат средств за них <b>НЕ ПРОИЗВОДИТСЯ</b>, если аккаунт оказался нерабочим или заблокированным.\n"
         "• <b>Исключение (дешевые аккаунты):</b> Возврат возможен <u>ТОЛЬКО</u> при наличии непрерывного <b>видео-доказательства</b> (экранной записи) процесса покупки и первой попытки входа.\n"
         "• <b>Аккаунты дороже 100 звезд:</b> Возврат или замена возможны при предоставлении видео-доказательства неработоспособности аккаунта.\n\n"
-        
         "3️⃣ <b>Безопасность и использование</b>\n"
         "• Сразу после покупки обязательно используйте <b>качественный прокси</b> страны аккаунта.\n"
         "• Не используйте публичные и бесплатные прокси — это моментально приводит к бану аккаунта.\n"
         "• В первые 3 дня не пишите в чаты и не меняйте имя профиля.\n"
         "• Через 24 часа обязательно привяжите Passkey (ключ доступа).\n\n"
-        
         "4️⃣ <b>Ответственность</b>\n"
         "• После успешного входа в аккаунт вся ответственность за его сохранность и действия переходит к покупателю.\n"
         "• Если вы нарушили правила Telegram или использовали плохой прокси — гарантия аннулируется.\n\n"
-        
         "5️⃣ <b>Поддержка</b>\n"
         "• По всем вопросам (включая возвраты и видео-доказательства) пишите в поддержку: @aoswat\n\n"
-        
         "❌ <i>Администрация вправе отказать в возврате средств, если не были соблюдены правила безопасности.</i>"
     )
     await m.answer(text, parse_mode="HTML")
