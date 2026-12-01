@@ -1,5 +1,6 @@
 import httpx
 import re
+import asyncio
 from config import LOLZTEAM_TOKEN, PROXY_URL
 
 BASE_URL = "https://api.lzt.market"
@@ -81,18 +82,30 @@ async def get_item_info(item_id: int):
             return {}
 
 async def get_telegram_code(item_id: int):
+    # Ждем 5 секунд, чтобы Telegram успел сгенерировать код
+    await asyncio.sleep(5)
+    
     async with get_client() as client:
-        try:
-            # ИСПРАВЛЕНО: Используем правильный эндпоинт /telegram-login-code
-            r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
-            
-            if r.status_code != 200: 
-                return f"Ошибка API: {r.text}"
+        for attempt in range(3):
+            try:
+                r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
                 
-            data = r.json()
-            return data.get("code", "Код не найден в ответе")
-        except Exception as e:
-            return f"Ошибка сети: {e}"
+                if r.status_code == 200:
+                    data = r.json()
+                    code = data.get("code")
+                    if code:
+                        return code
+                    else:
+                        await asyncio.sleep(2)
+                        continue
+                else:
+                    return f"Ошибка API: {r.text}"
+            except Exception as e:
+                if attempt == 2:
+                    return f"Ошибка сети: {e}"
+                await asyncio.sleep(2)
+                
+    return "Код еще не сгенерирован. Подождите 10 секунд и нажмите 'Запросить еще раз'."
 
 async def get_lolz_balance():
     async with get_client() as client:
