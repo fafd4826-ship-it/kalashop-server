@@ -7,7 +7,6 @@ from config import MIN_SELLER_REVIEWS, STAR_RATE_RUB, MIN_QUALITY_SCORE
 
 CATALOG = []
 
-# Словарь кодов стран (если API не отдает префикс)
 PHONE_CODES = {
     "RU": "+7", "KZ": "+7", "US": "+1", "CA": "+1", "GB": "+44", "UA": "+380",
     "BY": "+375", "UZ": "+998", "KG": "+996", "TJ": "+992", "AM": "+374",
@@ -43,15 +42,19 @@ async def refresh():
             if quality < MIN_QUALITY_SCORE: 
                 continue
                 
-            # Безопасный парсинг даты
+            # БЕЗОПАСНЫЙ ПАРСИНГ ДАТЫ (ИСПРАВЛЕНИЕ ОТЛЕГИ)
             reg_date = item.get("telegram_registration_date")
             if not reg_date:
-                age_days = 0
+                reg_date = item.get("published_date", 0)
+                
+            if reg_date:
+                try:
+                    age_days = (now - float(reg_date)) / 86400
+                except:
+                    age_days = 0
             else:
-                try: age_days = (now - float(reg_date)) / 86400
-                except: age_days = 0
+                age_days = 0
             
-            # Безопасный парсинг премиума
             is_premium = bool(item.get("telegram_premium", False))
             premium_expires = item.get("telegram_premium_expires")
             if is_premium and premium_expires:
@@ -60,7 +63,6 @@ async def refresh():
             else:
                 premium_days = 0
             
-            # Чистим описание
             raw_desc = item.get("description") or ""
             clean_desc = re.sub(r'\[tooltip=\d+\]', '', raw_desc).replace('[/tooltip]', '')
             clean_desc = clean_desc[:120] + "..." if len(clean_desc) > 120 else clean_desc
@@ -68,7 +70,6 @@ async def refresh():
             country = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
             country_upper = str(country).upper()
             
-            # Определяем код страны (если префикс пустой, берем из словаря)
             prefix = item.get("phone_prefix")
             if not prefix or prefix == "+":
                 prefix = PHONE_CODES.get(country_upper, "+")
