@@ -12,8 +12,8 @@ HEADERS = {
 
 def get_client():
     if PROXY_URL and PROXY_URL != "":
-        return httpx.AsyncClient(proxy=PROXY_URL, timeout=20.0)
-    return httpx.AsyncClient(timeout=20.0)
+        return httpx.AsyncClient(proxy=PROXY_URL, timeout=30.0)
+    return httpx.AsyncClient(timeout=30.0)
 
 async def get_balance_id():
     async with get_client() as client:
@@ -36,7 +36,8 @@ async def search_telegram(country: str = None, query: str = None):
     
     all_items = []
     async with get_client() as client:
-        for page in range(1, 4):
+        # УВЕЛИЧЕНО ДО 25 СТРАНИЦ (около 1000 аккаунтов)
+        for page in range(1, 26):
             try:
                 params["page"] = page
                 r = await client.get(f"{BASE_URL}/telegram", headers=HEADERS, params=params)
@@ -107,23 +108,19 @@ async def get_telegram_code(item_id: int):
     return "Не удалось получить код. Возможно, на аккаунте уже сидит другой человек."
 
 async def get_telegram_code_by_phone(phone: str):
-    # Убираем лишние символы из номера
     clean_phone = re.sub(r'\D', '', phone)
     
     async with get_client() as client:
         try:
-            # Ищем аккаунт по номеру в профиле
-            r = await client.get(f"{BASE_URL}/telegram/login/{clean_phone}", headers=HEADERS)
-            if r.status_code != 200:
-                return f"Аккаунт с номером {phone} не найден в вашем профиле Lolzteam (или ошибка API: {r.text})."
+            r = await client.get(f"{BASE_URL}/user/items", headers=HEADERS, params={"filter": "telegram", "pmax": 10000})
+            if r.status_code == 200:
+                items = r.json().get("items", [])
+                for item in items:
+                    item_phone = str(item.get("telegram_phone", "")).replace("+", "")
+                    if clean_phone in item_phone or item_phone in clean_phone:
+                        return await get_telegram_code(item["item_id"])
             
-            data = r.json()
-            item_id = data.get("item_id")
-            if not item_id:
-                return "Не удалось получить ID аккаунта по номеру."
-                
-            # Если нашли, запрашиваем код
-            return await get_telegram_code(item_id)
+            return f"Аккаунт с номером {phone} не найден среди ваших купленных аккаунтов."
         except Exception as e:
             return f"Ошибка: {e}"
 
