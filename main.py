@@ -16,6 +16,7 @@ from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_cod
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 
+# Фикс для IPv6
 orig_getaddrinfo = socket.getaddrinfo
 def getaddrinfo_ipv4(host, port, family=0, type=0, proto=0, flags=0):
     return orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
@@ -107,7 +108,6 @@ async def on_start():
     start_scheduler()
     asyncio.create_task(dp.start_polling(bot))
 
-# --- СОСТОЯНИЯ ---
 class UserState(StatesGroup):
     waiting_deposit = State()
     waiting_promo_code = State()
