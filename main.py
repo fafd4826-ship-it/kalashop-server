@@ -12,7 +12,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from catalog import CATALOG, start_scheduler, refresh
 from config import BOT_TOKEN, WEBAPP_URL, ADMIN_ID
 from db import get_user, update_balance, add_purchase, get_user_purchases, create_promo, use_promo, get_all_users, add_referral
-from lolz import fast_buy, get_telegram_code, get_lolz_balance
+from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_code_by_phone
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -58,7 +58,7 @@ async def api_buy(request: Request):
     balance = user.get("balance", 0)
     
     if balance < price:
-        return {"error": "no_money", "msg": f"Недостаточно средств. Ваш баланс: {balance} ⭐. Пополните баланс в Профиле."}
+        return {"error": "no_money", "msg": f"Недостаточно средств. Ваш баланс: {balance} ⭐."}
     
     item = next((i for i in CATALOG if i["item_id"] == item_id), None)
     if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
@@ -106,14 +106,16 @@ async def on_start():
     await refresh()
     start_scheduler()
     asyncio.create_task(dp.start_polling(bot))
-    # Убрали фоновую проверку баланса (balance_checker)
 
+# --- СОСТОЯНИЯ ---
 class UserState(StatesGroup):
-    waiting_promo = State()
-    waiting_review = State()
-    admin_waiting_promo_code = State()
-    admin_waiting_promo_amount = State()
-    admin_waiting_promo_uses = State()
+    waiting_deposit = State()
+    waiting_promo_code = State()
+    admin_test_id = State()
+    admin_test_phone = State()
+    admin_promo_code = State()
+    admin_promo_amount = State()
+    admin_promo_uses = State()
     admin_broadcast = State()
 
 def get_main_kb(user_id):
@@ -133,7 +135,7 @@ async def start(m: types.Message):
         user = get_user(m.from_user.id)
         if not user.get("referred_by") and str(m.from_user.id) != referrer_id:
             add_referral(m.from_user.id, referrer_id)
-            try: await bot.send_message(referrer_id, f"🎉 По вашей ссылке зарегистрировался новый пользователь! Вы будете получать 2% с его покупок.")
+            try: await bot.send_message(referrer_id, f"🎉 По вашей ссылке зарегистрировался новый пользователь!")
             except: pass
 
     get_user(m.from_user.id)
@@ -145,10 +147,8 @@ async def start(m: types.Message):
 async def profile(m: types.Message):
     user = get_user(m.from_user.id)
     ref_link = f"https://t.me/{(await bot.get_me()).username}?start=ref{m.from_user.id}"
-    
     ref_count = len(user.get("referrals", []))
     ref_earnings = user.get("referral_earnings", 0)
-    
     text = (
         f"👤 <b>Ваш профиль</b>\n\n"
         f"🆔 ID: <code>{m.from_user.id}</code>\n"
@@ -156,9 +156,8 @@ async def profile(m: types.Message):
         f"💳 Баланс: <b>{user.get('balance', 0)} ⭐</b>\n\n"
         f"🔗 <b>Ваша реф. ссылка:</b>\n<code>{ref_link}</code>\n"
         f"👥 Приглашено: {ref_count} чел.\n"
-        f"💰 Заработано с рефералов: <b>{ref_earnings} ⭐</b> (2% с покупок)"
+        f"💰 Заработано с рефералов: <b>{ref_earnings} ⭐</b>"
     )
-    
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💳 Пополнить баланс", callback_data="deposit")],
         [InlineKeyboardButton(text="📦 Мои аккаунты", callback_data="my_accounts")]
@@ -167,11 +166,11 @@ async def profile(m: types.Message):
 
 @dp.callback_query(F.data == "deposit")
 async def deposit_start(call: types.CallbackQuery, state: FSMContext):
-    await state.set_state(UserState.waiting_promo) 
+    await state.set_state(UserState.waiting_deposit) 
     await call.message.answer("Введите сумму пополнения в звездах (например, 100):")
     await call.answer()
 
-@dp.message(UserState.waiting_promo)
+@dp.message(UserState.waiting_deposit)
 async def process_deposit_amount(m: types.Message, state: FSMContext):
     try:
         amount = int(m.text)
@@ -228,11 +227,11 @@ async def promocodes(m: types.Message):
 
 @dp.callback_query(F.data == "enter_promo")
 async def enter_promo(call: types.CallbackQuery, state: FSMContext):
-    await state.set_state(UserState.waiting_review) 
+    await state.set_state(UserState.waiting_promo_code) 
     await call.message.answer("Отправьте промокод в чат:")
     await call.answer()
 
-@dp.message(UserState.waiting_review)
+@dp.message(UserState.waiting_promo_code)
 async def process_promo(m: types.Message, state: FSMContext):
     amount = use_promo(m.text)
     await state.clear()
@@ -242,11 +241,15 @@ async def process_promo(m: types.Message, state: FSMContext):
     else:
         await m.answer("❌ Неверный или уже использованный промокод.", reply_markup=get_main_kb(m.from_user.id))
 
+# ================= АДМИНКА =================
 @dp.message(F.text == "👑 Админка")
 async def admin_panel(m: types.Message):
     if m.from_user.id != ADMIN_ID: return
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💳 Посмотреть баланс Lolz", callback_data="admin_check_lolz")],
+        [InlineKeyboardButton(text="👥 Список пользователей", callback_data="admin_users")],
+        [InlineKeyboardButton(text="🔍 Проверить ID аккаунта", callback_data="admin_test_id")],
+        [InlineKeyboardButton(text="📱 Проверить по номеру", callback_data="admin_test_phone")],
         [InlineKeyboardButton(text="📢 Сделать рассылку", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="🎟 Создать промокод", callback_data="admin_create_promo")]
     ])
@@ -255,36 +258,81 @@ async def admin_panel(m: types.Message):
 @dp.callback_query(F.data == "admin_check_lolz")
 async def admin_check_lolz(call: types.CallbackQuery):
     if call.from_user.id != ADMIN_ID: return
-    await call.answer("Запрашиваю баланс...")
+    await call.answer("Запрашиваю...")
     balance = await get_lolz_balance()
     await call.message.answer(f"💳 <b>Текущий баланс Lolzteam:</b> {balance}₽", parse_mode="HTML")
+
+@dp.callback_query(F.data == "admin_users")
+async def admin_users(call: types.CallbackQuery):
+    if call.from_user.id != ADMIN_ID: return
+    users = get_all_users()
+    text = f"👥 <b>Всего пользователей:</b> {len(users)}\n\n"
+    for uid in users[:20]:
+        text += f"<code>{uid}</code>\n"
+    if len(users) > 20: text += "...и другие."
+    await call.message.answer(text, parse_mode="HTML")
+    await call.answer()
+
+@dp.callback_query(F.data == "admin_test_id")
+async def admin_test_id(call: types.CallbackQuery, state: FSMContext):
+    if call.from_user.id != ADMIN_ID: return
+    await state.set_state(UserState.admin_test_id)
+    await call.message.answer("Введите ID аккаунта из Lolzteam (например, 276365581):")
+    await call.answer()
+
+@dp.message(UserState.admin_test_id)
+async def process_admin_test_id(m: types.Message, state: FSMContext):
+    if m.from_user.id != ADMIN_ID: return
+    if not m.text.isdigit():
+        return await m.answer("Введите числовой ID.")
+    item_id = int(m.text)
+    await state.clear()
+    await m.answer(f"⏳ Пробую запросить код для ID {item_id}...")
+    code = await get_telegram_code(item_id)
+    await m.answer(f"Результат для ID {item_id}:\n<code>{code}</code>", parse_mode="HTML")
+
+@dp.callback_query(F.data == "admin_test_phone")
+async def admin_test_phone(call: types.CallbackQuery, state: FSMContext):
+    if call.from_user.id != ADMIN_ID: return
+    await state.set_state(UserState.admin_test_phone)
+    await call.message.answer("Введите номер телефона аккаунта (например, 79991234567):")
+    await call.answer()
+
+@dp.message(UserState.admin_test_phone)
+async def process_admin_test_phone(m: types.Message, state: FSMContext):
+    if m.from_user.id != ADMIN_ID: return
+    phone = m.text
+    await state.clear()
+    await m.answer(f"⏳ Пробую запросить код для номера {phone}...")
+    code = await get_telegram_code_by_phone(phone)
+    await m.answer(f"Результат для {phone}:\n<code>{code}</code>", parse_mode="HTML")
 
 @dp.callback_query(F.data == "admin_create_promo")
 async def admin_promo_start(call: types.CallbackQuery, state: FSMContext):
     if call.from_user.id != ADMIN_ID: return
-    await state.set_state(UserState.admin_waiting_promo_code)
+    await state.set_state(UserState.admin_promo_code)
     await call.message.answer("Введите текст промокода (например, KALASHOP):")
     await call.answer()
 
-@dp.message(UserState.admin_waiting_promo_code)
+@dp.message(UserState.admin_promo_code)
 async def admin_promo_code(m: types.Message, state: FSMContext):
     if m.from_user.id != ADMIN_ID: return
     await state.update_data(promo_code=m.text.upper())
-    await state.set_state(UserState.admin_waiting_promo_amount)
+    await state.set_state(UserState.admin_promo_amount)
     await m.answer("Введите количество звезд за активацию промокода:")
 
-@dp.message(UserState.admin_waiting_promo_amount)
+@dp.message(UserState.admin_promo_amount)
 async def admin_promo_amount(m: types.Message, state: FSMContext):
     if m.from_user.id != ADMIN_ID: return
     try:
         amount = int(m.text)
         await state.update_data(promo_amount=amount)
-        await state.set_state(UserState.admin_waiting_promo_uses)
+        await state.set_state(UserState.admin_promo_uses)
         await m.answer("Введите количество активаций (например, 1000):")
     except:
         await m.answer("Введите число.")
 
-@dp.message(UserState.admin_waiting_promo_uses)
+@dp.message(UserState.admin_promo_uses)
 async def admin_promo_uses(m: types.Message, state: FSMContext):
     if m.from_user.id != ADMIN_ID: return
     try:
@@ -328,21 +376,20 @@ async def rules(m: types.Message):
         "1️⃣ <b>Общие положения</b>\n"
         "• Оплата происходит исключительно в Telegram Stars (⭐).\n"
         "• Совершая покупку, вы автоматически соглашаетесь с данными правилами.\n\n"
-        "2️⃣ <b>Гарантия и возврат (ВАЖНО)</b>\n"
+        "2️⃣ <b>Гарантия и возврат</b>\n"
         "• На все аккаунты действует гарантия <b>24 часа</b> с момента покупки.\n"
-        "• <b>Аккаунты дешевле 100 звезд:</b> Возврат средств за них <b>НЕ ПРОИЗВОДИТСЯ</b>, если аккаунт оказался нерабочим или заблокированным.\n"
-        "• <b>Исключение (дешевые аккаунты):</b> Возврат возможен <u>ТОЛЬКО</u> при наличии непрерывного <b>видео-доказательства</b> (экранной записи) процесса покупки и первой попытки входа.\n"
-        "• <b>Аккаунты дороже 100 звезд:</b> Возврат или замена возможны при предоставлении видео-доказательства неработоспособности аккаунта.\n\n"
+        "• <b>Аккаунты дешевле 100 звезд:</b> Возврат средств за них <b>НЕ ПРОИЗВОДИТСЯ</b>, если аккаунт оказался нерабочим.\n"
+        "• <b>Исключение:</b> Возврат возможен <u>ТОЛЬКО</u> при наличии непрерывного <b>видео-доказательства</b> процесса покупки и первой попытки входа.\n"
+        "• <b>Аккаунты дороже 100 звезд:</b> Возврат или замена возможны при предоставлении видео-доказательства неработоспособности.\n\n"
         "3️⃣ <b>Безопасность и использование</b>\n"
         "• Сразу после покупки обязательно используйте <b>качественный прокси</b> страны аккаунта.\n"
         "• Не используйте публичные и бесплатные прокси — это моментально приводит к бану аккаунта.\n"
         "• В первые 3 дня не пишите в чаты и не меняйте имя профиля.\n"
-        "• Через 24 часа обязательно привяжите Passkey (ключ доступа).\n\n"
+        "• Через 24 часа обязательно привяжите Passkey.\n\n"
         "4️⃣ <b>Ответственность</b>\n"
-        "• После успешного входа в аккаунт вся ответственность за его сохранность и действия переходит к покупателю.\n"
-        "• Если вы нарушили правила Telegram или использовали плохой прокси — гарантия аннулируется.\n\n"
+        "• После успешного входа в аккаунт вся ответственность за его сохранность переходит к покупателю.\n\n"
         "5️⃣ <b>Поддержка</b>\n"
-        "• По всем вопросам (включая возвраты и видео-доказательства) пишите в поддержку: @aoswat\n\n"
+        "• По всем вопросам пишите: @aoswat\n\n"
         "❌ <i>Администрация вправе отказать в возврате средств, если не были соблюдены правила безопасности.</i>"
     )
     await m.answer(text, parse_mode="HTML")
