@@ -12,7 +12,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from catalog import CATALOG, start_scheduler, refresh
 from config import BOT_TOKEN, WEBAPP_URL, ADMIN_ID
 from db import get_user, update_balance, add_purchase, get_user_purchases, create_promo, use_promo, get_all_users, add_referral
-from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_item_info
+from lolz import fast_buy, get_telegram_code, get_lolz_balance
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -57,31 +57,28 @@ async def api_buy(request: Request):
     user = get_user(user_id)
     balance = user.get("balance", 0)
     
-    # Проверка баланса пользователя
     if balance < price:
         return {"error": "no_money", "msg": f"Недостаточно средств. Ваш баланс: {balance} ⭐. Пополните баланс в Профиле."}
     
     item = next((i for i in CATALOG if i["item_id"] == item_id), None)
     if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
 
-    # Списываем звезды с баланса
     update_balance(user_id, -price)
     
-    # Запускаем покупку в фоне (реальную, без теста)
-    asyncio.create_task(process_buy(user_id, item_id, price, item["price_rub"], username))
+    # Передаем номер из каталога, чтобы не запрашивать его повторно у Lolzteam
+    phone = item.get("phone_prefix", "") + "..." 
+    
+    asyncio.create_task(process_buy(user_id, item_id, price, item["price_rub"], username, phone))
     return {"success": True, "status": "processing"}
 
-async def process_buy(user_id, item_id, price, price_rub, username):
+async def process_buy(user_id, item_id, price, price_rub, username, phone):
     try:
         await bot.send_message(user_id, f"⏳ <b>Покупаю аккаунт...</b>\nID: {item_id}. Подождите.", parse_mode="HTML")
+        
+        # Покупаем на Lolzteam
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
         
-        phone = "Скрыт"
-        try:
-            item_info = await asyncio.wait_for(get_item_info(item_id), timeout=5.0)
-            if item_info: phone = item_info.get("telegram_phone") or item_info.get("phone") or "Скрыт"
-        except: pass
-
+        # Сохраняем в базу
         add_purchase(user_id, username, item_id, price, phone)
 
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
@@ -89,7 +86,7 @@ async def process_buy(user_id, item_id, price, price_rub, username):
     except Exception as e:
         # Возврат средств при ошибке Lolzteam
         update_balance(user_id, price)
-        await bot.send_message(user_id, f"❌ ОШИБКА: {str(e)}\n\n⭐ {price} звезд возвращены на ваш баланс.")
+        await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam: {str(e)}\n\n⭐ {price} звезд возвращены на ваш баланс.")
 
 @dp.callback_query(F.data.startswith("getcode_"))
 async def process_get_code(call: types.CallbackQuery):
@@ -136,6 +133,7 @@ class UserState(StatesGroup):
     admin_broadcast = State()
 
 def get_main_kb(user_id):
+    # Теперь кнопка Профиль есть у ВСЕХ
     kb = [
         [KeyboardButton(text="🛒 Каталог", web_app=WebAppInfo(url=WEBAPP_URL))],
         [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="🎟 Промокоды")],
