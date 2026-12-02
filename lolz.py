@@ -82,11 +82,12 @@ async def get_item_info(item_id: int):
             return {}
 
 async def get_telegram_code(item_id: int):
-    # Ждем 5 секунд, чтобы Telegram успел сгенерировать код
-    await asyncio.sleep(5)
+    # Ждем 15 секунд для генерации кода
+    await asyncio.sleep(15)
     
     async with get_client() as client:
-        for attempt in range(3):
+        # Пробуем 5 раз с паузой в 3 секунды
+        for attempt in range(5):
             try:
                 r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
                 
@@ -96,16 +97,16 @@ async def get_telegram_code(item_id: int):
                     if code:
                         return code
                     else:
-                        await asyncio.sleep(2)
+                        await asyncio.sleep(3)
                         continue
                 else:
                     return f"Ошибка API: {r.text}"
             except Exception as e:
-                if attempt == 2:
+                if attempt == 4:
                     return f"Ошибка сети: {e}"
-                await asyncio.sleep(2)
+                await asyncio.sleep(3)
                 
-    return "Код еще не сгенерирован. Подождите 10 секунд и нажмите 'Запросить еще раз'."
+    return "Не удалось получить код. Возможно, на аккаунте уже сидит другой человек."
 
 async def get_lolz_balance():
     async with get_client() as client:
