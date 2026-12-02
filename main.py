@@ -64,8 +64,6 @@ async def api_buy(request: Request):
     if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
 
     update_balance(user_id, -price)
-    
-    # Передаем номер из каталога, чтобы не запрашивать его повторно у Lolzteam
     phone = item.get("phone_prefix", "") + "..." 
     
     asyncio.create_task(process_buy(user_id, item_id, price, item["price_rub"], username, phone))
@@ -74,17 +72,12 @@ async def api_buy(request: Request):
 async def process_buy(user_id, item_id, price, price_rub, username, phone):
     try:
         await bot.send_message(user_id, f"⏳ <b>Покупаю аккаунт...</b>\nID: {item_id}. Подождите.", parse_mode="HTML")
-        
-        # Покупаем на Lolzteam
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
-        
-        # Сохраняем в базу
         add_purchase(user_id, username, item_id, price, phone)
 
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
         await bot.send_message(user_id, f"✅ <b>Аккаунт успешно куплен!</b>\n\n📱 Номер: <code>{phone}</code>\n\nНажмите кнопку ниже, чтобы запросить код.", reply_markup=kb, parse_mode="HTML")
     except Exception as e:
-        # Возврат средств при ошибке Lolzteam
         update_balance(user_id, price)
         await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam: {str(e)}\n\n⭐ {price} звезд возвращены на ваш баланс.")
 
@@ -100,7 +93,6 @@ async def process_get_code(call: types.CallbackQuery):
     try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
     except: pass
     
-    await asyncio.sleep(5)
     code = await get_telegram_code(item_id)
     
     new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
@@ -109,20 +101,12 @@ async def process_get_code(call: types.CallbackQuery):
     try: await call.message.edit_text(new_text, reply_markup=kb, parse_mode="HTML")
     except: pass
 
-async def balance_checker():
-    while True:
-        balance = await get_lolz_balance()
-        if 0 < balance < 250:
-            try: await bot.send_message(ADMIN_ID, f"⚠️ ВНИМАНИЕ!\nБаланс Lolzteam упал ниже 250₽.\nТекущий баланс: {balance}₽")
-            except: pass
-        await asyncio.sleep(3600)
-
 @app.on_event("startup")
 async def on_start():
     await refresh()
     start_scheduler()
     asyncio.create_task(dp.start_polling(bot))
-    asyncio.create_task(balance_checker())
+    # Убрали фоновую проверку баланса (balance_checker)
 
 class UserState(StatesGroup):
     waiting_promo = State()
@@ -133,7 +117,6 @@ class UserState(StatesGroup):
     admin_broadcast = State()
 
 def get_main_kb(user_id):
-    # Теперь кнопка Профиль есть у ВСЕХ
     kb = [
         [KeyboardButton(text="🛒 Каталог", web_app=WebAppInfo(url=WEBAPP_URL))],
         [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="🎟 Промокоды")],
@@ -263,10 +246,18 @@ async def process_promo(m: types.Message, state: FSMContext):
 async def admin_panel(m: types.Message):
     if m.from_user.id != ADMIN_ID: return
     kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💳 Посмотреть баланс Lolz", callback_data="admin_check_lolz")],
         [InlineKeyboardButton(text="📢 Сделать рассылку", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="🎟 Создать промокод", callback_data="admin_create_promo")]
     ])
     await m.answer("👑 <b>Панель владельца</b>", reply_markup=kb, parse_mode="HTML")
+
+@dp.callback_query(F.data == "admin_check_lolz")
+async def admin_check_lolz(call: types.CallbackQuery):
+    if call.from_user.id != ADMIN_ID: return
+    await call.answer("Запрашиваю баланс...")
+    balance = await get_lolz_balance()
+    await call.message.answer(f"💳 <b>Текущий баланс Lolzteam:</b> {balance}₽", parse_mode="HTML")
 
 @dp.callback_query(F.data == "admin_create_promo")
 async def admin_promo_start(call: types.CallbackQuery, state: FSMContext):
@@ -329,13 +320,6 @@ async def process_broadcast(m: types.Message, state: FSMContext):
             await asyncio.sleep(0.05)
         except: pass
     await m.answer(f"✅ Рассылка завершена!\nДоставлено: {success} из {len(users)}", reply_markup=get_main_kb(m.from_user.id))
-
-@dp.message(Command("check"))
-async def check_balance_cmd(m: types.Message):
-    if m.from_user.id != ADMIN_ID: return
-    await m.answer("⏳ Запрашиваю баланс у Lolzteam...")
-    balance = await get_lolz_balance()
-    await m.answer(f"Текущий баланс по API: <b>{balance}₽</b>", parse_mode="HTML")
 
 @dp.message(F.text == "📜 Правила")
 async def rules(m: types.Message):
