@@ -118,6 +118,18 @@ class UserState(StatesGroup):
     admin_promo_uses = State()
     admin_broadcast = State()
 
+# КАНАЛ ДЛЯ ПОДПИСКИ
+CHANNEL_ID = "@otzivikalasovshkogo"
+
+async def check_subscription(user_id: int):
+    try:
+        member = await bot.get_chat_member(chat_id=CHANNEL_ID, user_id=user_id)
+        if member.status in ["creator", "administrator", "member"]:
+            return True
+        return False
+    except:
+        return False
+
 def get_main_kb(user_id):
     kb = [
         [KeyboardButton(text="🛒 Каталог", web_app=WebAppInfo(url=WEBAPP_URL))],
@@ -129,20 +141,58 @@ def get_main_kb(user_id):
 
 @dp.message(CommandStart())
 async def start(m: types.Message):
+    is_subscribed = await check_subscription(m.from_user.id)
+    if not is_subscribed:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📢 Перейти на канал", url="https://t.me/otzivikalasovshkogo")],
+            [InlineKeyboardButton(text="✅ Проверить подписку", callback_data="check_sub")]
+        ])
+        await m.answer("📢 <b>Для использования бота подпишитесь на канал:</b>\n@otzivikalasovshkogo", reply_markup=kb, parse_mode="HTML")
+        return
+
+    # Обработка реф-ссылки
     args = m.text.split()
     if len(args) > 1 and args[1].startswith("ref"):
         referrer_id = args[1].replace("ref", "")
         user = get_user(m.from_user.id)
         if not user.get("referred_by") and str(m.from_user.id) != referrer_id:
             add_referral(m.from_user.id, referrer_id)
-            try: await bot.send_message(referrer_id, f"🎉 По вашей ссылке зарегистрировался новый пользователь!")
-            except: pass
 
     get_user(m.from_user.id)
     text = "👋 <b>Добро пожаловать в магазин аккаунтов от Калашовского!</b>"
     photo_url = "https://raw.githubusercontent.com/fafd4826-ship-it/kalashop-web/main/IMG_20261125_234930_839.jpg"
     await m.answer_photo(photo=photo_url, caption=text, reply_markup=get_main_kb(m.from_user.id), parse_mode="HTML")
 
+@dp.callback_query(F.data == "check_sub")
+async def check_sub_callback(call: types.CallbackQuery):
+    is_subscribed = await check_subscription(call.from_user.id)
+    if is_subscribed:
+        await call.message.delete()
+        get_user(call.from_user.id)
+        text = "👋 <b>Добро пожаловать в магазин аккаунтов от Калашовского!</b>"
+        photo_url = "https://raw.githubusercontent.com/fafd4826-ship-it/kalashop-web/main/IMG_20261125_234930_839.jpg"
+        await call.message.answer_photo(photo=photo_url, caption=text, reply_markup=get_main_kb(call.from_user.id), parse_mode="HTML")
+    else:
+        await call.answer("❌ Вы еще не подписались на канал!", show_alert=True)
+
+# Глобальный хэндлер для проверки подписки при нажатии любых кнопок
+@dp.message(F.text)
+async def global_message_handler(m: types.Message, state: FSMContext):
+    # Пропускаем команду /start и админа
+    if m.text.startswith("/") or m.from_user.id == ADMIN_ID: return
+    
+    is_subscribed = await check_subscription(m.from_user.id)
+    if not is_subscribed:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📢 Перейти на канал", url="https://t.me/otzivikalasovshkogo")],
+            [InlineKeyboardButton(text="✅ Проверить подписку", callback_data="check_sub")]
+        ])
+        await m.answer("📢 <b>Для использования бота подпишитесь на канал:</b>", reply_markup=kb, parse_mode="HTML")
+        return
+    # Если подписан, передаем дальше в другие хэндлеры
+    await dp.propagate(m, state)
+
+# --- ПРОФИЛЬ, ПРОМОКОДЫ, АДМИНКА (без изменений) ---
 @dp.message(F.text == "👤 Профиль")
 async def profile(m: types.Message):
     user = get_user(m.from_user.id)
@@ -241,7 +291,6 @@ async def process_promo(m: types.Message, state: FSMContext):
     else:
         await m.answer("❌ Неверный или уже использованный промокод.", reply_markup=get_main_kb(m.from_user.id))
 
-# ================= АДМИНКА =================
 @dp.message(F.text == "👑 Админка")
 async def admin_panel(m: types.Message):
     if m.from_user.id != ADMIN_ID: return
@@ -382,21 +431,4 @@ async def rules(m: types.Message):
         "• <b>Исключение:</b> Возврат возможен <u>ТОЛЬКО</u> при наличии непрерывного <b>видео-доказательства</b> процесса покупки и первой попытки входа.\n"
         "• <b>Аккаунты дороже 100 звезд:</b> Возврат или замена возможны при предоставлении видео-доказательства неработоспособности.\n\n"
         "3️⃣ <b>Безопасность и использование</b>\n"
-        "• Сразу после покупки обязательно используйте <b>качественный прокси</b> страны аккаунта.\n"
-        "• Не используйте публичные и бесплатные прокси — это моментально приводит к бану аккаунта.\n"
-        "• В первые 3 дня не пишите в чаты и не меняйте имя профиля.\n"
-        "• Через 24 часа обязательно привяжите Passkey.\n\n"
-        "4️⃣ <b>Ответственность</b>\n"
-        "• После успешного входа в аккаунт вся ответственность за его сохранность переходит к покупателю.\n\n"
-        "5️⃣ <b>Поддержка</b>\n"
-        "• По всем вопросам пишите: @aoswat\n\n"
-        "❌ <i>Администрация вправе отказать в возврате средств, если не были соблюдены правила безопасности.</i>"
-    )
-    await m.answer(text, parse_mode="HTML")
-
-@dp.message(F.text == "🆘 Поддержка")
-async def support(m: types.Message): await m.answer("Поддержка: @aoswat")
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    uvicorn.run(app, host="0.0.0.0", port=port)
+        "• Сразу после покупки обязательно используйте <b>качественный прокси</b> стр
