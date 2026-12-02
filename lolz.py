@@ -82,11 +82,9 @@ async def get_item_info(item_id: int):
             return {}
 
 async def get_telegram_code(item_id: int):
-    # Ждем 15 секунд для генерации кода
     await asyncio.sleep(15)
     
     async with get_client() as client:
-        # Пробуем 5 раз с паузой в 3 секунды
         for attempt in range(5):
             try:
                 r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
@@ -107,6 +105,27 @@ async def get_telegram_code(item_id: int):
                 await asyncio.sleep(3)
                 
     return "Не удалось получить код. Возможно, на аккаунте уже сидит другой человек."
+
+async def get_telegram_code_by_phone(phone: str):
+    # Убираем лишние символы из номера
+    clean_phone = re.sub(r'\D', '', phone)
+    
+    async with get_client() as client:
+        try:
+            # Ищем аккаунт по номеру в профиле
+            r = await client.get(f"{BASE_URL}/telegram/login/{clean_phone}", headers=HEADERS)
+            if r.status_code != 200:
+                return f"Аккаунт с номером {phone} не найден в вашем профиле Lolzteam (или ошибка API: {r.text})."
+            
+            data = r.json()
+            item_id = data.get("item_id")
+            if not item_id:
+                return "Не удалось получить ID аккаунта по номеру."
+                
+            # Если нашли, запрашиваем код
+            return await get_telegram_code(item_id)
+        except Exception as e:
+            return f"Ошибка: {e}"
 
 async def get_lolz_balance():
     async with get_client() as client:
