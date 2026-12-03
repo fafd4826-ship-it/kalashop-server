@@ -172,19 +172,8 @@ async def check_sub_callback(call: types.CallbackQuery):
     else:
         await call.answer("❌ Вы еще не подписались на канал!", show_alert=True)
 
-@dp.message(F.text)
-async def global_message_handler(m: types.Message, state: FSMContext):
-    if m.text.startswith("/") or m.from_user.id == ADMIN_ID: return
-    
-    is_subscribed = await check_subscription(m.from_user.id)
-    if not is_subscribed:
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📢 Перейти на канал", url="https://t.me/otzivikalasovshkogo")],
-            [InlineKeyboardButton(text="✅ Проверить подписку", callback_data="check_sub")]
-        ])
-        await m.answer("📢 <b>Для использования бота подпишитесь на канал:</b>", reply_markup=kb, parse_mode="HTML")
-        return
-    await dp.propagate(m, state)
+# УБРАЛИ ГЛОБАЛЬНЫЙ ПЕРЕХВАТЧИК, КОТОРЫЙ ЛОМАЛ КНОПКИ
+# Теперь каждая кнопка обрабатывается своим хэндлером
 
 @dp.message(F.text == "👤 Профиль")
 async def profile(m: types.Message):
