@@ -12,7 +12,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from catalog import CATALOG, start_scheduler, refresh
 from config import BOT_TOKEN, WEBAPP_URL, ADMIN_ID
 from db import get_user, update_balance, add_purchase, get_user_purchases, create_promo, use_promo, get_all_users, add_referral
-from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_code_by_phone
+from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_code_by_phone, get_item_info
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -64,15 +64,22 @@ async def api_buy(request: Request):
     if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
 
     update_balance(user_id, -price)
-    phone = item.get("phone_prefix", "") + "..." 
     
-    asyncio.create_task(process_buy(user_id, item_id, price, item["price_rub"], username, phone))
+    asyncio.create_task(process_buy(user_id, item_id, price, item["price_rub"], username))
     return {"success": True, "status": "processing"}
 
-async def process_buy(user_id, item_id, price, price_rub, username, phone):
+async def process_buy(user_id, item_id, price, price_rub, username):
     try:
         await bot.send_message(user_id, f"⏳ <b>Покупаю аккаунт...</b>\nID: {item_id}. Подождите.", parse_mode="HTML")
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
+        
+        phone = "Неизвестно"
+        try:
+            item_info = await asyncio.wait_for(get_item_info(item_id), timeout=5.0)
+            if item_info:
+                phone = item_info.get("telegram_phone") or item_info.get("phone") or item_info.get("login") or "Скрыт"
+        except: pass
+
         add_purchase(user_id, username, item_id, price, phone)
 
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
@@ -93,6 +100,8 @@ async def process_get_code(call: types.CallbackQuery):
     try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
     except: pass
     
+    # ЖДЕМ 30 СЕКУНД ДЛЯ ГЕНЕРАЦИИ КОДА
+    await asyncio.sleep(30)
     code = await get_telegram_code(item_id)
     
     new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
@@ -171,9 +180,6 @@ async def check_sub_callback(call: types.CallbackQuery):
         await call.message.answer_photo(photo=photo_url, caption=text, reply_markup=get_main_kb(call.from_user.id), parse_mode="HTML")
     else:
         await call.answer("❌ Вы еще не подписались на канал!", show_alert=True)
-
-# УБРАЛИ ГЛОБАЛЬНЫЙ ПЕРЕХВАТЧИК, КОТОРЫЙ ЛОМАЛ КНОПКИ
-# Теперь каждая кнопка обрабатывается своим хэндлером
 
 @dp.message(F.text == "👤 Профиль")
 async def profile(m: types.Message):
@@ -422,7 +428,7 @@ async def rules(m: types.Message):
         "5️⃣ <b>Поддержка</b>\n"
         "• По всем вопросам пишите: @aoswat\n\n"
         "❌ <i>Администрация вправе отказать в возврате средств, если не были соблюдены правила безопасности.</i>"
-    )
+            )
     await m.answer(text, parse_mode="HTML")
 
 @dp.message(F.text == "🆘 Поддержка")
