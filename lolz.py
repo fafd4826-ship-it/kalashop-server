@@ -36,7 +36,6 @@ async def search_telegram(country: str = None, query: str = None):
     
     all_items = []
     async with get_client() as client:
-        # УВЕЛИЧЕНО ДО 25 СТРАНИЦ (около 1000 аккаунтов)
         for page in range(1, 26):
             try:
                 params["page"] = page
