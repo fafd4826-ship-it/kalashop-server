@@ -16,7 +16,6 @@ from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_cod
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 
-# Фикс для IPv6
 orig_getaddrinfo = socket.getaddrinfo
 def getaddrinfo_ipv4(host, port, family=0, type=0, proto=0, flags=0):
     return orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
@@ -118,7 +117,6 @@ class UserState(StatesGroup):
     admin_promo_uses = State()
     admin_broadcast = State()
 
-# КАНАЛ ДЛЯ ПОДПИСКИ
 CHANNEL_ID = "@otzivikalasovshkogo"
 
 async def check_subscription(user_id: int):
@@ -150,7 +148,6 @@ async def start(m: types.Message):
         await m.answer("📢 <b>Для использования бота подпишитесь на канал:</b>\n@otzivikalasovshkogo", reply_markup=kb, parse_mode="HTML")
         return
 
-    # Обработка реф-ссылки
     args = m.text.split()
     if len(args) > 1 and args[1].startswith("ref"):
         referrer_id = args[1].replace("ref", "")
@@ -175,10 +172,8 @@ async def check_sub_callback(call: types.CallbackQuery):
     else:
         await call.answer("❌ Вы еще не подписались на канал!", show_alert=True)
 
-# Глобальный хэндлер для проверки подписки при нажатии любых кнопок
 @dp.message(F.text)
 async def global_message_handler(m: types.Message, state: FSMContext):
-    # Пропускаем команду /start и админа
     if m.text.startswith("/") or m.from_user.id == ADMIN_ID: return
     
     is_subscribed = await check_subscription(m.from_user.id)
@@ -189,10 +184,8 @@ async def global_message_handler(m: types.Message, state: FSMContext):
         ])
         await m.answer("📢 <b>Для использования бота подпишитесь на канал:</b>", reply_markup=kb, parse_mode="HTML")
         return
-    # Если подписан, передаем дальше в другие хэндлеры
     await dp.propagate(m, state)
 
-# --- ПРОФИЛЬ, ПРОМОКОДЫ, АДМИНКА (без изменений) ---
 @dp.message(F.text == "👤 Профиль")
 async def profile(m: types.Message):
     user = get_user(m.from_user.id)
