@@ -82,11 +82,13 @@ async def get_item_info(item_id: int):
             return {}
 
 async def get_telegram_code(item_id: int):
-    await asyncio.sleep(15)
+    # Ждем 20 секунд, чтобы Telegram успел сгенерировать код
+    await asyncio.sleep(20)
     
     async with get_client() as client:
         for attempt in range(5):
             try:
+                # ИСПОЛЬЗУЕМ ПРАВИЛЬНЫЙ ЭНДПОИНТ ИЗ ДОКУМЕНТАЦИИ
                 r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
                 
                 if r.status_code == 200:
@@ -95,14 +97,17 @@ async def get_telegram_code(item_id: int):
                     if code:
                         return code
                     else:
-                        await asyncio.sleep(3)
+                        # Если код пустой, возможно, нужно сбросить авторизации
+                        if attempt == 2:
+                            await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
+                        await asyncio.sleep(5)
                         continue
                 else:
                     return f"Ошибка API: {r.text}"
             except Exception as e:
                 if attempt == 4:
                     return f"Ошибка сети: {e}"
-                await asyncio.sleep(3)
+                await asyncio.sleep(5)
                 
     return "Не удалось получить код. Возможно, на аккаунте уже сидит другой человек."
 
