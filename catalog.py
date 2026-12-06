@@ -35,6 +35,35 @@ PHONE_CODES = {
     "ZM": "+260", "ZW": "+263"
 }
 
+# СЛОВАРЬ ДЛЯ ПЕРЕВОДА НАЗВАНИЙ В КОД
+COUNTRY_NAME_TO_CODE = {
+    "RUSSIA": "RU", "UNITED STATES": "US", "USA": "US", "CANADA": "CA", "INDIA": "IN",
+    "GERMANY": "DE", "FRANCE": "FR", "ITALY": "IT", "SPAIN": "ES", "UKRAINE": "UA",
+    "KAZAKHSTAN": "KZ", "UZBEKISTAN": "UZ", "BELARUS": "BY", "TURKEY": "TR", "BRAZIL": "BR",
+    "POLAND": "PL", "NETHERLANDS": "NL", "BELGIUM": "BE", "SWEDEN": "SE", "NORWAY": "NO",
+    "FINLAND": "FI", "DENMARK": "DK", "SWITZERLAND": "CH", "AUSTRIA": "AT", "PORTUGAL": "PT",
+    "GREECE": "GR", "CZECHIA": "CZ", "ROMANIA": "RO", "HUNGARY": "HU", "BULGARIA": "BG",
+    "CROATIA": "HR", "SERBIA": "RS", "SLOVAKIA": "SK", "SLOVENIA": "SI", "LITHUANIA": "LT",
+    "LATVIA": "LV", "ESTONIA": "EE", "MOLDOVA": "MD", "GEORGIA": "GE", "ARMENIA": "AM",
+    "AZERBAIJAN": "AZ", "KYRGYZSTAN": "KG", "TAJIKISTAN": "TJ", "TURKMENISTAN": "TM",
+    "MONGOLIA": "MN", "CHINA": "CN", "SOUTH KOREA": "KR", "THAILAND": "TH", "VIETNAM": "VN",
+    "MALAYSIA": "MY", "INDONESIA": "ID", "PHILIPPINES": "PH", "SINGAPORE": "SG",
+    "BANGLADESH": "BD", "PAKISTAN": "PK", "SRI LANKA": "LK", "NEPAL": "NP", "AFGHANISTAN": "AF",
+    "IRAN": "IR", "IRAQ": "IQ", "SAUDI ARABIA": "SA", "UAE": "AE", "QATAR": "QA",
+    "KUWAIT": "KW", "BAHRAIN": "BH", "OMAN": "OM", "JORDAN": "JO", "ISRAEL": "IL",
+    "LEBANON": "LB", "SYRIA": "SY", "YEMEN": "YE", "EGYPT": "EG", "LIBYA": "LY",
+    "TUNISIA": "TN", "ALGERIA": "DZ", "MOROCCO": "MA", "SUDAN": "SD", "ETHIOPIA": "ET",
+    "KENYA": "KE", "TANZANIA": "TZ", "UGANDA": "UG", "NIGERIA": "NG", "GHANA": "GH",
+    "IVORY COAST": "CI", "SENEGAL": "SN", "CAMEROON": "CM", "SOUTH AFRICA": "ZA",
+    "ZIMBABWE": "ZW", "MOZAMBIQUE": "MZ", "ANGOLA": "AO", "ZAMBIA": "ZM", "MALAWI": "MW",
+    "MADAGASCAR": "MG", "MEXICO": "MX", "GUATEMALA": "GT", "HONDURAS": "HN",
+    "EL SALVADOR": "SV", "NICARAGUA": "NI", "COSTA RICA": "CR", "PANAMA": "PA",
+    "CUBA": "CU", "DOMINICAN REPUBLIC": "DO", "HAITI": "HT", "JAMAICA": "JM",
+    "TRINIDAD AND TOBAGO": "TT", "COLOMBIA": "CO", "VENEZUELA": "VE", "ECUADOR": "EC",
+    "PERU": "PE", "BOLIVIA": "BO", "CHILE": "CL", "ARGENTINA": "AR", "URUGUAY": "UY",
+    "PARAGUAY": "PY"
+}
+
 async def refresh():
     global CATALOG
     try:
@@ -64,10 +93,13 @@ async def refresh():
             
             # Берем страну
             country_raw = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
-            country_upper = str(country_raw).upper().strip()
+            country_str = str(country_raw).upper().strip()
             
-            # Принудительно подставляем код страны из словаря (если страна есть)
-            prefix = PHONE_CODES.get(country_upper, "+")
+            # Переводим название в код (если это не код)
+            country_code = COUNTRY_NAME_TO_CODE.get(country_str, country_str)
+            
+            # Принудительно подставляем код страны из словаря
+            prefix = PHONE_CODES.get(country_code, "+")
             
             reg_date = item.get("telegram_registration_date")
             if not reg_date: reg_date = item.get("published_date", 0)
@@ -89,17 +121,11 @@ async def refresh():
             dynamic_profit = max(10, math.ceil(cost_in_stars * 0.08))
             price_stars = math.ceil(cost_in_stars + dynamic_profit)
             
-            # Фильтр для вкладки "Отлега" (от 90 дней)
-            if age_days < 90:
-                # Если аккаунт меньше 90 дней, он все равно попадает в каталог (для "Все" и "Новорег"),
-                # но при фильтрации мы это учтем.
-                pass
-            
             good.append({
                 "item_id": item_id, 
                 "price_rub": price_rub, 
                 "price_stars": price_stars,
-                "country": country_upper, 
+                "country": country_code, # Сохраняем код страны
                 "phone_prefix": prefix,
                 "country_code": prefix,
                 "description": "",
