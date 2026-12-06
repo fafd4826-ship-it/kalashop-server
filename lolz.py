@@ -81,7 +81,6 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# ПРАВИЛЬНЫЙ POST-МЕТОД
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
         try:
