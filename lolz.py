@@ -81,28 +81,21 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# ИСПРАВЛЕННЫЙ МЕТОД ПОЛУЧЕНИЯ КОДА
+# ПРАВИЛЬНЫЙ МЕТОД ПОЛУЧЕНИЯ КОДА (POST /telegram-code)
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
         try:
-            # Пробуем официальный метод (GET)
-            r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
+            # Официальный метод Lolzteam для получения кода
+            r = await client.post(f"{BASE_URL}/{item_id}/telegram-code", headers=HEADERS)
             
             if r.status_code == 200:
                 data = r.json()
                 code = data.get("code")
                 if code:
                     return code
-                
-            # Если не вышло, пробуем через POST (как в библиотеке)
-            r2 = await client.post(f"{BASE_URL}/{item_id}/telegram-code", headers=HEADERS, json={"type": "telegram"})
-            if r2.status_code == 200:
-                data2 = r2.json()
-                code2 = data2.get("code")
-                if code2:
-                    return code2
-                    
-            return "Код не получен. Lolzteam не отдает его через API. Попробуйте сбросить сессии на сайте."
+                return "Код пустой. Попробуйте еще раз."
+            else:
+                return f"Ошибка API: {r.text}"
         except Exception as e:
             return f"Ошибка сети: {e}"
 
