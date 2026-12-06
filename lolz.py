@@ -26,8 +26,7 @@ async def get_balance_id():
                         if not b.get("custom_title"):
                             return b.get("balance_id")
                 return None
-        except:
-            return None
+        except: return None
 
 async def search_telegram(country: str = None, query: str = None):
     params = {}
@@ -53,11 +52,9 @@ async def fast_buy(item_id: int, price: float):
         try:
             balance_id = await get_balance_id()
             payload = {"price": float(price)}
-            if balance_id:
-                payload["balance_id"] = balance_id
+            if balance_id: payload["balance_id"] = balance_id
 
             r = await client.post(f"{BASE_URL}/{item_id}/fast-buy", headers=HEADERS, json=payload)
-            
             if r.status_code != 200:
                 error_msg = "Неизвестная ошибка"
                 try:
@@ -78,20 +75,30 @@ async def get_item_info(item_id: int):
             if r.status_code == 200:
                 return r.json().get("item", {})
             return {}
-        except:
-            return {}
+        except: return {}
 
+# ПРАВИЛЬНЫЙ МЕТОД: GET /telegram-login-code
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
         try:
-            r = await client.post(f"{BASE_URL}/{item_id}/telegram-code", headers=HEADERS, json={"type": "telegram"})
+            # 1. Пробуем запросить код (GET)
+            r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
             
             if r.status_code == 200:
                 data = r.json()
                 code = data.get("code")
-                if code:
-                    return code
-                return "Код пустой. Попробуйте еще раз."
+                if code: return code
+                
+                # 2. Если код пустой - сбрасываем сессии (POST) и пробуем снова
+                await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
+                await asyncio.sleep(5)
+                
+                r2 = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
+                if r2.status_code == 200:
+                    code2 = r2.json().get("code")
+                    if code2: return code2
+                    
+                return "Код не получен. Попробуйте 'Запросить еще раз'."
             else:
                 return f"Ошибка API: {r.text}"
         except Exception as e:
@@ -99,7 +106,6 @@ async def get_telegram_code(item_id: int):
 
 async def get_telegram_code_by_phone(phone: str):
     clean_phone = re.sub(r'\D', '', phone)
-    
     async with get_client() as client:
         try:
             r = await client.get(f"{BASE_URL}/user/items", headers=HEADERS, params={"filter": "telegram", "pmax": 10000})
@@ -109,8 +115,7 @@ async def get_telegram_code_by_phone(phone: str):
                     item_phone = str(item.get("telegram_phone", "")).replace("+", "")
                     if clean_phone in item_phone or item_phone in clean_phone:
                         return await get_telegram_code(item["item_id"])
-            
-            return f"Аккаунт с номером {phone} не найден среди ваших купленных аккаунтов."
+            return f"Аккаунт с номером {phone} не найден."
         except Exception as e:
             return f"Ошибка: {e}"
 
@@ -127,5 +132,4 @@ async def get_lolz_balance():
                 elif "user" in data and "balance" in data["user"]:
                     return float(data["user"]["balance"])
             return 0.0
-        except:
-            return 0.0
+        except: return 0.0
