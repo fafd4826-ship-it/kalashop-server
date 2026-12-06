@@ -81,11 +81,10 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# ОФИЦИАЛЬНЫЙ МЕТОД (POST /telegram-code)
+# ПРАВИЛЬНЫЙ POST-МЕТОД
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
         try:
-            # Отправляем POST-запрос
             r = await client.post(f"{BASE_URL}/{item_id}/telegram-code", headers=HEADERS, json={"type": "telegram"})
             
             if r.status_code == 200:
