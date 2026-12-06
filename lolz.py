@@ -81,35 +81,30 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
+# УСКОРЕННОЕ ПОЛУЧЕНИЕ КОДА
 async def get_telegram_code(item_id: int):
-    # Ждем 20 секунд, чтобы Telegram успел сгенерировать код
-    await asyncio.sleep(20)
+    # Первая пауза 5 секунд, чтобы Telegram успел начать генерацию
+    await asyncio.sleep(5)
     
     async with get_client() as client:
-        for attempt in range(5):
+        # Делаем 30 попыток с интервалом в 1 секунду (итого 30 секунд ожидания)
+        for attempt in range(30):
             try:
-                # ИСПОЛЬЗУЕМ ПРАВИЛЬНЫЙ ЭНДПОИНТ ИЗ ДОКУМЕНТАЦИИ
-                r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
+                # Используем метод, который работает на сайте
+                r = await client.post(f"{BASE_URL}/{item_id}/telegram-code", headers=HEADERS, json={"type": "telegram"})
                 
                 if r.status_code == 200:
                     data = r.json()
-                    code = data.get("code")
+                    code = data.get("code") or data.get("login_code")
                     if code:
                         return code
-                    else:
-                        # Если код пустой, возможно, нужно сбросить авторизации
-                        if attempt == 2:
-                            await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
-                        await asyncio.sleep(5)
-                        continue
-                else:
-                    return f"Ошибка API: {r.text}"
-            except Exception as e:
-                if attempt == 4:
-                    return f"Ошибка сети: {e}"
-                await asyncio.sleep(5)
                 
-    return "Не удалось получить код. Возможно, на аккаунте уже сидит другой человек."
+                # Если кода нет, ждем 1 секунду и пробуем снова
+                await asyncio.sleep(1)
+            except Exception as e:
+                await asyncio.sleep(1)
+                
+    return "Не удалось получить код за 30 секунд. Попробуйте нажать 'Запросить еще раз'."
 
 async def get_telegram_code_by_phone(phone: str):
     clean_phone = re.sub(r'\D', '', phone)
