@@ -87,20 +87,16 @@ async def refresh():
                 
             item_id = item.get("item_id", 0)
             
-            # Запрашиваем доп. инфу
+            # Запрашиваем доп. инфу (спамблок)
             item_info = await get_item_info(item_id)
             spamblock = bool(item_info.get("telegram_spamblock", False))
             
-            # Берем страну
+            # Берем страну и чистим
             country_raw = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
-            country_upper = str(country_raw).upper()
+            country_upper = str(country_raw).upper().strip()
             
-            # Берем префикс. Если API не отдал, ищем в словаре по названию страны
-            prefix = item_info.get("phone_prefix") or item_info.get("telegram_country_code")
-            
-            if not prefix or prefix == "+" or prefix == "":
-                # Ищем в словаре по коду страны (US) или полному названию (USA)
-                prefix = PHONE_CODES.get(country_upper, "+")
+            # Берем префикс из словаря (жестко)
+            prefix = PHONE_CODES.get(country_upper, "+")
             
             reg_date = item.get("telegram_registration_date")
             if not reg_date: reg_date = item.get("published_date", 0)
