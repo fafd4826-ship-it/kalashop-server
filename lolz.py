@@ -81,11 +81,11 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# ПРАВИЛЬНЫЙ ЗАПРОС КОДА
+# ПРАВИЛЬНЫЙ МЕТОД ПОЛУЧЕНИЯ КОДА (telegram_confirmation_code)
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
         try:
-            # Отправляем POST-запрос, как требует Lolzteam
+            # Официальный метод Lolzteam для получения кода
             r = await client.post(f"{BASE_URL}/{item_id}/telegram-code", headers=HEADERS)
             
             if r.status_code == 200:
