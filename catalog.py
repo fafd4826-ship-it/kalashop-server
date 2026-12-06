@@ -7,19 +7,61 @@ from config import MIN_SELLER_REVIEWS, STAR_RATE_RUB, MIN_QUALITY_SCORE
 
 CATALOG = []
 
-# ПОЛНЫЙ СЛОВАРЬ КОДОВ СТРАН
+# ЖЕСТКИЙ СЛОВАРЬ КОДОВ СТРАН
 PHONE_CODES = {
-    "RU": "+7", "KZ": "+7", "US": "+1", "CA": "+1", "GB": "+44", "UA": "+380",
-    "BY": "+375", "UZ": "+998", "KG": "+996", "TJ": "+992", "AM": "+374",
-    "AZ": "+994", "GE": "+995", "MD": "+373", "IN": "+91", "ID": "+62",
-    "BD": "+880", "PH": "+63", "VN": "+84", "TH": "+66", "MY": "+60",
-    "TR": "+90", "BR": "+55", "MX": "+52", "AR": "+54", "CL": "+56",
-    "CO": "+57", "PE": "+51", "DE": "+49", "FR": "+33", "IT": "+39",
-    "ES": "+34", "PL": "+48", "NL": "+31", "BE": "+32", "SE": "+46",
-    "CH": "+41", "AT": "+43", "PT": "+351", "GR": "+30", "CZ": "+420",
-    "RO": "+40", "HU": "+36", "BG": "+359", "HR": "+385", "RS": "+381",
-    "SK": "+421", "SI": "+386", "LT": "+370", "LV": "+371", "EE": "+372",
-    "FI": "+358", "NO": "+47", "DK": "+45", "IE": "+353"
+    "RU": "+7", "RUSSIA": "+7", "KZ": "+7", "KAZAKHSTAN": "+7",
+    "US": "+1", "USA": "+1", "UNITED STATES": "+1", "CA": "+1", "CANADA": "+1",
+    "GB": "+44", "UK": "+44", "UNITED KINGDOM": "+44",
+    "UA": "+380", "UKRAINE": "+380",
+    "BY": "+375", "BELARUS": "+375",
+    "UZ": "+998", "UZBEKISTAN": "+998",
+    "KG": "+996", "KYRGYZSTAN": "+996",
+    "TJ": "+992", "TAJIKISTAN": "+992",
+    "AM": "+374", "ARMENIA": "+374",
+    "AZ": "+994", "AZERBAIJAN": "+994",
+    "GE": "+995", "GEORGIA": "+995",
+    "MD": "+373", "MOLDOVA": "+373",
+    "IN": "+91", "INDIA": "+91",
+    "ID": "+62", "INDONESIA": "+62",
+    "BD": "+880", "BANGLADESH": "+880",
+    "PH": "+63", "PHILIPPINES": "+63",
+    "VN": "+84", "VIETNAM": "+84",
+    "TH": "+66", "THAILAND": "+66",
+    "MY": "+60", "MALAYSIA": "+60",
+    "TR": "+90", "TURKEY": "+90",
+    "BR": "+55", "BRAZIL": "+55",
+    "MX": "+52", "MEXICO": "+52",
+    "AR": "+54", "ARGENTINA": "+54",
+    "CL": "+56", "CHILE": "+56",
+    "CO": "+57", "COLOMBIA": "+57",
+    "PE": "+51", "PERU": "+51",
+    "DE": "+49", "GERMANY": "+49",
+    "FR": "+33", "FRANCE": "+33",
+    "IT": "+39", "ITALY": "+39",
+    "ES": "+34", "SPAIN": "+34",
+    "PL": "+48", "POLAND": "+48",
+    "NL": "+31", "NETHERLANDS": "+31",
+    "BE": "+32", "BELGIUM": "+32",
+    "SE": "+46", "SWEDEN": "+46",
+    "CH": "+41", "SWITZERLAND": "+41",
+    "AT": "+43", "AUSTRIA": "+43",
+    "PT": "+351", "PORTUGAL": "+351",
+    "GR": "+30", "GREECE": "+30",
+    "CZ": "+420", "CZECHIA": "+420",
+    "RO": "+40", "ROMANIA": "+40",
+    "HU": "+36", "HUNGARY": "+36",
+    "BG": "+359", "BULGARIA": "+359",
+    "HR": "+385", "CROATIA": "+385",
+    "RS": "+381", "SERBIA": "+381",
+    "SK": "+421", "SLOVAKIA": "+421",
+    "SI": "+386", "SLOVENIA": "+386",
+    "LT": "+370", "LITHUANIA": "+370",
+    "LV": "+371", "LATVIA": "+371",
+    "EE": "+372", "ESTONIA": "+372",
+    "FI": "+358", "FINLAND": "+358",
+    "NO": "+47", "NORWAY": "+47",
+    "DK": "+45", "DENMARK": "+45",
+    "IE": "+353", "IRELAND": "+353"
 }
 
 async def refresh():
@@ -45,16 +87,20 @@ async def refresh():
                 
             item_id = item.get("item_id", 0)
             
-            # Запрашиваем доп. инфу для спамблока и кода страны
+            # Запрашиваем доп. инфу
             item_info = await get_item_info(item_id)
-            
             spamblock = bool(item_info.get("telegram_spamblock", False))
             
-            # Берем код страны из словаря, если API не отдал
-            country = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
-            country_upper = str(country).upper()
+            # Берем страну
+            country_raw = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
+            country_upper = str(country_raw).upper()
             
-            prefix = PHONE_CODES.get(country_upper, "+")
+            # Берем префикс. Если API не отдал, ищем в словаре по названию страны
+            prefix = item_info.get("phone_prefix") or item_info.get("telegram_country_code")
+            
+            if not prefix or prefix == "+" or prefix == "":
+                # Ищем в словаре по коду страны (US) или полному названию (USA)
+                prefix = PHONE_CODES.get(country_upper, "+")
             
             reg_date = item.get("telegram_registration_date")
             if not reg_date: reg_date = item.get("published_date", 0)
