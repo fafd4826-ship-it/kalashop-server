@@ -7,6 +7,7 @@ from config import MIN_SELLER_REVIEWS, STAR_RATE_RUB, MIN_QUALITY_SCORE
 
 CATALOG = []
 
+# ПОЛНЫЙ СЛОВАРЬ КОДОВ СТРАН
 PHONE_CODES = {
     "RU": "+7", "KZ": "+7", "US": "+1", "CA": "+1", "GB": "+44", "UA": "+380",
     "BY": "+375", "UZ": "+998", "KG": "+996", "TJ": "+992", "AM": "+374",
