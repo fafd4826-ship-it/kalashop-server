@@ -2,7 +2,7 @@ import math
 import time
 import re
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from lolz import search_telegram
+from lolz import search_telegram, get_item_info
 from config import MIN_SELLER_REVIEWS, STAR_RATE_RUB, MIN_QUALITY_SCORE
 
 CATALOG = []
@@ -42,6 +42,14 @@ async def refresh():
             if quality < MIN_QUALITY_SCORE: 
                 continue
                 
+            item_id = item.get("item_id", 0)
+            
+            # Запрашиваем доп. инфу для спамблока и кода страны
+            item_info = await get_item_info(item_id)
+            
+            spamblock = bool(item_info.get("telegram_spamblock", False))
+            country_code = item_info.get("telegram_country_code") or item_info.get("phone_prefix")
+            
             reg_date = item.get("telegram_registration_date")
             if not reg_date: reg_date = item.get("published_date", 0)
                 
@@ -57,19 +65,10 @@ async def refresh():
                 except: premium_days = 0
             else: premium_days = 0
             
-            raw_desc = item.get("description") or ""
-            clean_desc = re.sub(r'\[tooltip=\d+\]', '', raw_desc).replace('[/tooltip]', '')
-            clean_desc = clean_desc[:120] + "..." if len(clean_desc) > 120 else clean_desc
-            
             country = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
             country_upper = str(country).upper()
             
-            prefix = item.get("phone_prefix")
-            if not prefix or prefix == "+":
-                prefix = PHONE_CODES.get(country_upper, "+")
-
-            # ПРИНУДИТЕЛЬНАЯ ПРОВЕРКА СПАМБЛОКА
-            spamblock = bool(item.get("telegram_spamblock", False))
+            prefix = country_code or PHONE_CODES.get(country_upper, "+")
             
             price_rub = item.get("price", 0)
             cost_in_stars = price_rub / STAR_RATE_RUB
@@ -77,13 +76,13 @@ async def refresh():
             price_stars = math.ceil(cost_in_stars + dynamic_profit)
             
             good.append({
-                "item_id": item.get("item_id", 0), 
+                "item_id": item_id, 
                 "price_rub": price_rub, 
                 "price_stars": price_stars,
                 "country": country_upper, 
                 "phone_prefix": prefix,
                 "country_code": prefix,
-                "description": clean_desc,
+                "description": "",
                 "quality_score": quality, 
                 "age_days": age_days,
                 "is_premium": is_premium, 
