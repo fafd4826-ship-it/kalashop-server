@@ -81,21 +81,19 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# ИСПРАВЛЕННОЕ ПОЛУЧЕНИЕ КОДА (ЧЕРЕЗ ИСТОРИЮ)
+# ПРАВИЛЬНЫЙ ЗАПРОС КОДА
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
         try:
-            # Запрашиваем историю операций по аккаунту, чтобы найти код
-            r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
+            # Отправляем POST-запрос, как требует Lolzteam
+            r = await client.post(f"{BASE_URL}/{item_id}/telegram-code", headers=HEADERS)
             
             if r.status_code == 200:
                 data = r.json()
                 code = data.get("code")
                 if code:
                     return code
-                else:
-                    # Если пусто, пробуем альтернативный метод (если есть)
-                    return "Код пустой. Возможно, нужно сбросить сессии."
+                return "Код пустой. Попробуйте запросить еще раз."
             else:
                 return f"Ошибка API: {r.text}"
         except Exception as e:
