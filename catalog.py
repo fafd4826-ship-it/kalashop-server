@@ -49,7 +49,12 @@ async def refresh():
             item_info = await get_item_info(item_id)
             
             spamblock = bool(item_info.get("telegram_spamblock", False))
-            country_code = item_info.get("telegram_country_code") or item_info.get("phone_prefix")
+            
+            # Берем код страны из словаря, если API не отдал
+            country = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
+            country_upper = str(country).upper()
+            
+            prefix = PHONE_CODES.get(country_upper, "+")
             
             reg_date = item.get("telegram_registration_date")
             if not reg_date: reg_date = item.get("published_date", 0)
@@ -65,11 +70,6 @@ async def refresh():
                 try: premium_days = (float(premium_expires) - now) / 86400
                 except: premium_days = 0
             else: premium_days = 0
-            
-            country = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
-            country_upper = str(country).upper()
-            
-            prefix = country_code or PHONE_CODES.get(country_upper, "+")
             
             price_rub = item.get("price", 0)
             cost_in_stars = price_rub / STAR_RATE_RUB
