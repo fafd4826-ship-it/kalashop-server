@@ -73,6 +73,8 @@ async def process_buy(user_id, item_id, price, price_rub, username):
         await bot.send_message(user_id, f"⏳ <b>Покупаю аккаунт...</b>\nID: {item_id}. Подождите.", parse_mode="HTML")
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
         
+        await asyncio.sleep(5)
+        
         phone = "Неизвестно"
         try:
             item_info = await asyncio.wait_for(get_item_info(item_id), timeout=5.0)
@@ -87,28 +89,6 @@ async def process_buy(user_id, item_id, price, price_rub, username):
     except Exception as e:
         update_balance(user_id, price)
         await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam: {str(e)}\n\n⭐ {price} звезд возвращены на ваш баланс.")
-
-@dp.callback_query(F.data.startswith("getcode_"))
-async def process_get_code(call: types.CallbackQuery):
-    await call.answer("Запрашиваю код...")
-    item_id = int(call.data.split("_")[1])
-    
-    old_text = call.message.html_text
-    if "<b>Код:</b>" in old_text:
-        old_text = old_text.split("<b>Код:</b>")[0].strip()
-    
-    try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
-    except: pass
-    
-    # ЖДЕМ 30 СЕКУНД ДЛЯ ГЕНЕРАЦИИ КОДА
-    await asyncio.sleep(30)
-    code = await get_telegram_code(item_id)
-    
-    new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Запросить еще раз", callback_data=f"getcode_{item_id}")]])
-    
-    try: await call.message.edit_text(new_text, reply_markup=kb, parse_mode="HTML")
-    except: pass
 
 @app.on_event("startup")
 async def on_start():
@@ -145,8 +125,7 @@ def get_main_kb(user_id):
     ]
     if user_id == ADMIN_ID: kb.append([KeyboardButton(text="👑 Админка")])
     return ReplyKeyboardMarkup(resize_keyboard=True, keyboard=kb)
-
-@dp.message(CommandStart())
+    @dp.message(CommandStart())
 async def start(m: types.Message):
     is_subscribed = await check_subscription(m.from_user.id)
     if not is_subscribed:
@@ -257,6 +236,28 @@ async def account_details(call: types.CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
     await call.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     await call.answer()
+
+@dp.callback_query(F.data.startswith("getcode_"))
+async def process_get_code(call: types.CallbackQuery):
+    await call.answer("Запрашиваю код...")
+    item_id = int(call.data.split("_")[1])
+    
+    old_text = call.message.html_text
+    if "<b>Код:</b>" in old_text:
+        old_text = old_text.split("<b>Код:</b>")[0].strip()
+    elif "🔑 Код:" in old_text:
+        old_text = old_text.split("🔑 Код:")[0].strip()
+    
+    try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код (1-30 сек)...</b>", parse_mode="HTML")
+    except: pass
+    
+    code = await get_telegram_code(item_id)
+    
+    new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Запросить еще раз", callback_data=f"getcode_{item_id}")]])
+    
+    try: await call.message.edit_text(new_text, reply_markup=kb, parse_mode="HTML")
+    except: pass
 
 @dp.message(F.text == "🎟 Промокоды")
 async def promocodes(m: types.Message):
@@ -428,7 +429,7 @@ async def rules(m: types.Message):
         "5️⃣ <b>Поддержка</b>\n"
         "• По всем вопросам пишите: @aoswat\n\n"
         "❌ <i>Администрация вправе отказать в возврате средств, если не были соблюдены правила безопасности.</i>"
-            )
+    )
     await m.answer(text, parse_mode="HTML")
 
 @dp.message(F.text == "🆘 Поддержка")
