@@ -68,6 +68,7 @@ async def refresh():
             if not prefix or prefix == "+":
                 prefix = PHONE_CODES.get(country_upper, "+")
 
+            # ПРИНУДИТЕЛЬНАЯ ПРОВЕРКА СПАМБЛОКА
             spamblock = bool(item.get("telegram_spamblock", False))
             
             price_rub = item.get("price", 0)
