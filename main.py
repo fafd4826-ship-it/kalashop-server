@@ -16,7 +16,6 @@ from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_cod
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 
-# Фикс для IPv6
 orig_getaddrinfo = socket.getaddrinfo
 def getaddrinfo_ipv4(host, port, family=0, type=0, proto=0, flags=0):
     return orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
@@ -56,63 +55,41 @@ async def api_buy(request: Request):
         return {"error": "invalid_data", "msg": "Неверный формат данных"}
     
     user = get_user(user_id)
-    balance = user.get("balance", 0)
-    
-    if balance < price:
-        return {"error": "no_money", "msg": f"Недостаточно средств. Ваш баланс: {balance} ⭐."}
+    if user.get("balance", 0) < price:
+        return {"error": "no_money", "msg": f"Недостаточно средств. Баланс: {user.get('balance', 0)} ⭐."}
     
     item = next((i for i in CATALOG if i["item_id"] == item_id), None)
-    if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
+    if not item: return {"error": "not_found", "msg": "Аккаунт продан"}
 
     update_balance(user_id, -price)
     asyncio.create_task(process_buy(user_id, item_id, price, item["price_rub"], username))
-    return {"success": True, "status": "processing"}
+    return {"success": True}
 
 async def process_buy(user_id, item_id, price, price_rub, username):
     try:
-        await bot.send_message(user_id, f"⏳ <b>Покупаю аккаунт...</b>\nID: {item_id}. Подождите.", parse_mode="HTML")
-        await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
-        
-        phone = "Неизвестно"
-        try:
-            item_info = await asyncio.wait_for(get_item_info(item_id), timeout=5.0)
-            if item_info:
-                phone = item_info.get("telegram_phone") or item_info.get("phone") or item_info.get("login") or "Скрыт"
-        except: pass
-
+        await bot.send_message(user_id, f"⏳ <b>Покупаю...</b>\nID: {item_id}", parse_mode="HTML")
+        await fast_buy(item_id, price_rub)
+        item_info = await get_item_info(item_id)
+        phone = item_info.get("telegram_phone") or "Скрыт"
         add_purchase(user_id, username, item_id, price, phone)
-
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
-        await bot.send_message(user_id, f"✅ <b>Аккаунт успешно куплен!</b>\n\n📱 Номер: <code>{phone}</code>\n\nНажмите кнопку ниже, чтобы запросить код.", reply_markup=kb, parse_mode="HTML")
+        await bot.send_message(user_id, f"✅ <b>Куплен!</b>\n📱 {phone}", reply_markup=kb, parse_mode="HTML")
     except Exception as e:
         update_balance(user_id, price)
-        await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam: {str(e)}\n\n⭐ {price} звезд возвращены на ваш баланс.")
+        await bot.send_message(user_id, f"❌ ОШИБКА: {e}")
 
 @dp.callback_query(F.data.startswith("getcode_"))
 async def process_get_code(call: types.CallbackQuery):
-    await call.answer("Запрашиваю код...")
+    await call.answer("Запрашиваю...")
     item_id = int(call.data.split("_")[1])
-    
-    old_text = call.message.html_text
-    if "<b>Код:</b>" in old_text:
-        old_text = old_text.split("<b>Код:</b>")[0].strip()
-    
-    try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
-    except: pass
-    
     code = await get_telegram_code(item_id)
-    
-    new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Запросить еще раз", callback_data=f"getcode_{item_id}")]])
-    
-    try: await call.message.edit_text(new_text, reply_markup=kb, parse_mode="HTML")
+    try: await call.message.edit_text(f"{call.message.html_text}\n\n<b>Код:</b> <code>{code}</code>", reply_markup=call.message.reply_markup, parse_mode="HTML")
     except: pass
 
 @app.on_event("startup")
 async def on_start():
-    await bot.delete_webhook(drop_pending_updates=True)
-    # Запускаем обновление каталога в фоне, чтобы сервер не висел 50 секунд
-    asyncio.create_task(refresh()) 
+    # Просто запускаем фоновые задачи, не блокируя сервер
+    asyncio.create_task(refresh())
     start_scheduler()
     asyncio.create_task(dp.start_polling(bot))
     class UserState(StatesGroup):
