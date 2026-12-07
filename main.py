@@ -16,6 +16,7 @@ from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_cod
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 
+# Фикс для IPv6
 orig_getaddrinfo = socket.getaddrinfo
 def getaddrinfo_ipv4(host, port, family=0, type=0, proto=0, flags=0):
     return orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
@@ -37,8 +38,8 @@ async def api_ping(): return {"status": "ok"}
 async def api_catalog(category: str = "all", country: str = None, q: str = None):
     items = CATALOG
     if category == "new": items = [i for i in items if i["age_days"] < 30]
-    elif category == "aged": items = [i for i in items if i["age_days"] >= 180]
-    elif category == "premium": items = [i for i in items if i["is_premium"] and i["premium_days"] >= 30]
+    elif category == "aged": items = [i for i in items if i["age_days"] >= 90]
+    elif category == "premium": items = [i for i in items if i["is_premium"] and i["premium_days"] >= 1]
     if country: items = [i for i in items if country.lower() in (i["country"] or "").lower() or country in (i["phone_prefix"] or "")]
     if q: items = [i for i in items if q.lower() in (i["description"] or "").lower()]
     return {"items": items}
@@ -64,7 +65,6 @@ async def api_buy(request: Request):
     if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
 
     update_balance(user_id, -price)
-    
     asyncio.create_task(process_buy(user_id, item_id, price, item["price_rub"], username))
     return {"success": True, "status": "processing"}
 
@@ -72,8 +72,6 @@ async def process_buy(user_id, item_id, price, price_rub, username):
     try:
         await bot.send_message(user_id, f"⏳ <b>Покупаю аккаунт...</b>\nID: {item_id}. Подождите.", parse_mode="HTML")
         await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
-        
-        await asyncio.sleep(5)
         
         phone = "Неизвестно"
         try:
@@ -90,13 +88,34 @@ async def process_buy(user_id, item_id, price, price_rub, username):
         update_balance(user_id, price)
         await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam: {str(e)}\n\n⭐ {price} звезд возвращены на ваш баланс.")
 
+@dp.callback_query(F.data.startswith("getcode_"))
+async def process_get_code(call: types.CallbackQuery):
+    await call.answer("Запрашиваю код...")
+    item_id = int(call.data.split("_")[1])
+    
+    old_text = call.message.html_text
+    if "<b>Код:</b>" in old_text:
+        old_text = old_text.split("<b>Код:</b>")[0].strip()
+    
+    try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
+    except: pass
+    
+    code = await get_telegram_code(item_id)
+    
+    new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Запросить еще раз", callback_data=f"getcode_{item_id}")]])
+    
+    try: await call.message.edit_text(new_text, reply_markup=kb, parse_mode="HTML")
+    except: pass
+
 @app.on_event("startup")
 async def on_start():
+    await bot.delete_webhook(drop_pending_updates=True)
+    await asyncio.sleep(1.5) 
     await refresh()
     start_scheduler()
     asyncio.create_task(dp.start_polling(bot))
-
-class UserState(StatesGroup):
+    class UserState(StatesGroup):
     waiting_deposit = State()
     waiting_promo_code = State()
     admin_test_id = State()
@@ -125,7 +144,8 @@ def get_main_kb(user_id):
     ]
     if user_id == ADMIN_ID: kb.append([KeyboardButton(text="👑 Админка")])
     return ReplyKeyboardMarkup(resize_keyboard=True, keyboard=kb)
-    @dp.message(CommandStart())
+
+@dp.message(CommandStart())
 async def start(m: types.Message):
     is_subscribed = await check_subscription(m.from_user.id)
     if not is_subscribed:
@@ -236,28 +256,6 @@ async def account_details(call: types.CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
     await call.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     await call.answer()
-
-@dp.callback_query(F.data.startswith("getcode_"))
-async def process_get_code(call: types.CallbackQuery):
-    await call.answer("Запрашиваю код...")
-    item_id = int(call.data.split("_")[1])
-    
-    old_text = call.message.html_text
-    if "<b>Код:</b>" in old_text:
-        old_text = old_text.split("<b>Код:</b>")[0].strip()
-    elif "🔑 Код:" in old_text:
-        old_text = old_text.split("🔑 Код:")[0].strip()
-    
-    try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код (1-30 сек)...</b>", parse_mode="HTML")
-    except: pass
-    
-    code = await get_telegram_code(item_id)
-    
-    new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Запросить еще раз", callback_data=f"getcode_{item_id}")]])
-    
-    try: await call.message.edit_text(new_text, reply_markup=kb, parse_mode="HTML")
-    except: pass
 
 @dp.message(F.text == "🎟 Промокоды")
 async def promocodes(m: types.Message):
