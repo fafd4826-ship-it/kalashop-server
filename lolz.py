@@ -11,9 +11,8 @@ HEADERS = {
 }
 
 def get_client():
-    if PROXY_URL and PROXY_URL != "":
-        return httpx.AsyncClient(proxy=PROXY_URL, timeout=30.0)
-    return httpx.AsyncClient(timeout=30.0)
+    # Жестко используем прокси для всех запросов
+    return httpx.AsyncClient(proxy=PROXY_URL, timeout=40.0)
 
 async def get_balance_id():
     async with get_client() as client:
@@ -69,7 +68,7 @@ async def fast_buy(item_id: int, price: float):
                 raise Exception(f"{error_msg} (Код {r.status_code})")
             return r.json()
         except httpx.TimeoutException:
-            raise Exception("Сервер Lolzteam не ответил вовремя (таймаут).")
+            raise Exception("Таймаут при покупке (прокси тупит).")
 
 async def get_item_info(item_id: int):
     async with get_client() as client:
@@ -81,19 +80,18 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# САМАЯ ВАЖНАЯ ФУНКЦИЯ (Сброс сессий + 5 попыток)
+# ЖЕСТКИЙ ЗАПРОС КОДА (Сброс + Ожидание + Повторы)
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
-        # 1. Принудительно сбрасываем все старые сессии
         try:
-            print(f"Сброс авторизаций для {item_id}...")
+            # 1. Сброс всех сессий
             await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
-            await asyncio.sleep(3) # Ждем 3 секунды, чтобы Lolzteam обновил данные
-        except Exception as e:
-            print(f"Ошибка при сбросе сессий: {e}")
+            await asyncio.sleep(5) # Ждем 5 секунд, чтобы Lolzteam обработал сброс
+        except:
+            pass
 
-        # 2. Пытаемся получить код (до 5 раз)
-        for attempt in range(5):
+        # 2. Пытаемся получить код (10 попыток по 3 секунды = 30 секунд ожидания)
+        for attempt in range(10):
             try:
                 r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
                 
@@ -103,14 +101,13 @@ async def get_telegram_code(item_id: int):
                     if code:
                         return code
                 
-                # Если кода нет, ждем 3 секунды и пробуем снова
+                # Если кода нет, ждем и пробуем снова
                 await asyncio.sleep(3)
                 
             except Exception as e:
-                print(f"Ошибка при получении кода (попытка {attempt+1}): {e}")
                 await asyncio.sleep(3)
                 
-    return "Код не получен. На аккаунте висят чужие сессии. Напишите в поддержку Lolzteam с ID аккаунта."
+    return "Код не получен. Прокси не помог. Нужен резидентский прокси."
 
 async def get_telegram_code_by_phone(phone: str):
     clean_phone = re.sub(r'\D', '', phone)
@@ -123,7 +120,7 @@ async def get_telegram_code_by_phone(phone: str):
                     item_phone = str(item.get("telegram_phone", "")).replace("+", "")
                     if clean_phone in item_phone or item_phone in clean_phone:
                         return await get_telegram_code(item["item_id"])
-            return f"Аккаунт с номером {phone} не найден среди ваших покупок."
+            return f"Аккаунт с номером {phone} не найден."
         except Exception as e:
             return f"Ошибка: {e}"
 
