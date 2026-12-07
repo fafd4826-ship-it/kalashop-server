@@ -11,7 +11,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from catalog import CATALOG, start_scheduler, refresh
 from config import BOT_TOKEN, WEBAPP_URL, ADMIN_ID
-from db import get_user, update_balance, add_purchase, get_user_purchases, create_promo, use_promo, get_all_users, add_referral
+from db import get_user, update_balance, add_purchase, get_user_purchases, create_promo, use_promo, get_all_users, add_referral, save_username, get_all_users_with_names, get_all_purchases
 from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_code_by_phone, get_item_info
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
@@ -36,20 +36,11 @@ async def api_ping(): return {"status": "ok"}
 @app.get("/api/catalog")
 async def api_catalog(category: str = "all", country: str = None, q: str = None):
     items = CATALOG
-    
-    # ЖЕСТКАЯ СОРТИРОВКА
-    if category == "new": 
-        items = [i for i in items if i["age_days"] < 30]
-    elif category == "aged": 
-        items = [i for i in items if i["age_days"] >= 30]
-    elif category == "premium": 
-        items = [i for i in items if i["is_premium"] and i["premium_days"] >= 1]
-        
-    if country: 
-        items = [i for i in items if country.lower() in (i["country"] or "").lower() or country in (i["phone_prefix"] or "")]
-    if q: 
-        items = [i for i in items if q.lower() in (i["description"] or "").lower()]
-        
+    if category == "new": items = [i for i in items if i["age_days"] < 30]
+    elif category == "aged": items = [i for i in items if i["age_days"] >= 30]
+    elif category == "premium": items = [i for i in items if i["is_premium"] and i["premium_days"] >= 1]
+    if country: items = [i for i in items if country.lower() in (i["country"] or "").lower() or country in (i["phone_prefix"] or "")]
+    if q: items = [i for i in items if q.lower() in (i["description"] or "").lower()]
     return {"items": items}
 
 @app.post("/api/buy")
@@ -65,43 +56,70 @@ async def api_buy(request: Request):
     
     user = get_user(user_id)
     if user.get("balance", 0) < price:
-        return {"error": "no_money", "msg": f"Недостаточно средств. Баланс: {user.get('balance', 0)} ⭐."}
+        return {"error": "no_money", "msg": f"Недостаточно средств. Ваш баланс: {user.get('balance', 0)} ⭐."}
     
     item = next((i for i in CATALOG if i["item_id"] == item_id), None)
-    if not item: return {"error": "not_found", "msg": "Аккаунт продан"}
+    if not item: return {"error": "not_found", "msg": "Аккаунт уже продан"}
 
     update_balance(user_id, -price)
     asyncio.create_task(process_buy(user_id, item_id, price, item["price_rub"], username))
-    return {"success": True}
+    return {"success": True, "status": "processing"}
 
 async def process_buy(user_id, item_id, price, price_rub, username):
     try:
-        await bot.send_message(user_id, f"⏳ <b>Покупаю...</b>\nID: {item_id}", parse_mode="HTML")
-        await fast_buy(item_id, price_rub)
-        item_info = await get_item_info(item_id)
-        phone = item_info.get("telegram_phone") or "Скрыт"
+        lolz_balance = await get_lolz_balance()
+        if lolz_balance < price_rub:
+            update_balance(user_id, price)
+            await bot.send_message(user_id, f"❌ <b>Аккаунт временно недоступен!</b>\nНа складе закончились средства для выкупа. Попробуйте выбрать другой аккаунт.\n\n⭐ {price} звезд возвращены на ваш баланс.", parse_mode="HTML")
+            return
+
+        await bot.send_message(user_id, f"⏳ <b>Покупаю аккаунт...</b>\nID: {item_id}. Подождите.", parse_mode="HTML")
+        await asyncio.wait_for(fast_buy(item_id, price_rub), timeout=15.0)
+        
+        phone = "Неизвестно"
+        try:
+            item_info = await asyncio.wait_for(get_item_info(item_id), timeout=5.0)
+            if item_info:
+                phone = item_info.get("telegram_phone") or item_info.get("phone") or item_info.get("login") or "Скрыт"
+        except: pass
+
         add_purchase(user_id, username, item_id, price, phone)
+        save_username(user_id, username)
+
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить код", callback_data=f"getcode_{item_id}")]])
-        await bot.send_message(user_id, f"✅ <b>Куплен!</b>\n📱 {phone}", reply_markup=kb, parse_mode="HTML")
+        await bot.send_message(user_id, f"✅ <b>Аккаунт успешно куплен!</b>\n\n📱 Номер: <code>{phone}</code>\n\nНажмите кнопку ниже, чтобы запросить код.", reply_markup=kb, parse_mode="HTML")
     except Exception as e:
         update_balance(user_id, price)
-        await bot.send_message(user_id, f"❌ ОШИБКА: {e}")
+        await bot.send_message(user_id, f"❌ ОШИБКА Lolzteam: {str(e)}\n\n⭐ {price} звезд возвращены на ваш баланс.")
 
 @dp.callback_query(F.data.startswith("getcode_"))
 async def process_get_code(call: types.CallbackQuery):
-    await call.answer("Запрашиваю...")
+    await call.answer("Запрашиваю код...")
     item_id = int(call.data.split("_")[1])
+    
+    old_text = call.message.html_text
+    if "<b>Код:</b>" in old_text:
+        old_text = old_text.split("<b>Код:</b>")[0].strip()
+    
+    try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Запрашиваю код...</b>", parse_mode="HTML")
+    except: pass
+    
     code = await get_telegram_code(item_id)
-    try: await call.message.edit_text(f"{call.message.html_text}\n\n<b>Код:</b> <code>{code}</code>", reply_markup=call.message.reply_markup, parse_mode="HTML")
+    
+    new_text = f"{old_text}\n\n<b>Код:</b> <code>{code}</code>"
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Запросить еще раз", callback_data=f"getcode_{item_id}")]])
+    
+    try: await call.message.edit_text(new_text, reply_markup=kb, parse_mode="HTML")
     except: pass
 
 @app.on_event("startup")
 async def on_start():
-    # Просто запускаем фоновые задачи, не блокируя сервер
+    await bot.delete_webhook(drop_pending_updates=True)
     asyncio.create_task(refresh())
     start_scheduler()
     asyncio.create_task(dp.start_polling(bot))
-    class UserState(StatesGroup):
+
+class UserState(StatesGroup):
     waiting_deposit = State()
     waiting_promo_code = State()
     admin_test_id = State()
@@ -150,6 +168,9 @@ async def start(m: types.Message):
             add_referral(m.from_user.id, referrer_id)
 
     get_user(m.from_user.id)
+    if m.from_user.username:
+        save_username(m.from_user.id, m.from_user.username)
+        
     text = "👋 <b>Добро пожаловать в магазин аккаунтов от Калашовского!</b>"
     photo_url = "https://raw.githubusercontent.com/fafd4826-ship-it/kalashop-web/main/IMG_20261125_234930_839.jpg"
     await m.answer_photo(photo=photo_url, caption=text, reply_markup=get_main_kb(m.from_user.id), parse_mode="HTML")
@@ -269,6 +290,7 @@ async def admin_panel(m: types.Message):
     if m.from_user.id != ADMIN_ID: return
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💳 Посмотреть баланс Lolz", callback_data="admin_check_lolz")],
+        [InlineKeyboardButton(text="📦 Все аккаунты (Покупки)", callback_data="admin_all_purchases")],
         [InlineKeyboardButton(text="👥 Список пользователей", callback_data="admin_users")],
         [InlineKeyboardButton(text="🔍 Проверить ID аккаунта", callback_data="admin_test_id")],
         [InlineKeyboardButton(text="📱 Проверить по номеру", callback_data="admin_test_phone")],
@@ -284,14 +306,39 @@ async def admin_check_lolz(call: types.CallbackQuery):
     balance = await get_lolz_balance()
     await call.message.answer(f"💳 <b>Текущий баланс Lolzteam:</b> {balance}₽", parse_mode="HTML")
 
+@dp.callback_query(F.data == "admin_all_purchases")
+async def admin_all_purchases(call: types.CallbackQuery):
+    if call.from_user.id != ADMIN_ID: return
+    purchases = get_all_purchases()
+    if not purchases:
+        return await call.answer("Покупок еще нет.", show_alert=True)
+    
+    total_count = len(purchases)
+    text = f"📦 <b>Всего куплено аккаунтов:</b> {total_count}\n\n"
+    
+    for p in purchases[-20:]:
+        buyer = f"@{p['buyer']}" if not p['buyer'].isdigit() else f"ID: {p['buyer']}"
+        text += f"👤 {buyer} купил за {p['price']} ⭐ ({p['date']})\n"
+        
+    if total_count > 20:
+        text += "...и другие."
+        
+    await call.message.answer(text, parse_mode="HTML")
+    await call.answer()
+
 @dp.callback_query(F.data == "admin_users")
 async def admin_users(call: types.CallbackQuery):
     if call.from_user.id != ADMIN_ID: return
-    users = get_all_users()
-    text = f"👥 <b>Всего пользователей:</b> {len(users)}\n\n"
-    for uid in users[:20]:
-        text += f"<code>{uid}</code>\n"
-    if len(users) > 20: text += "...и другие."
+    users_data = get_all_users_with_names()
+    
+    text = f"👥 <b>Всего пользователей:</b> {len(users_data)}\n\n"
+    for u in users_data[:30]:
+        if u["username"]:
+            text += f"@{u['username']}\n"
+        else:
+            text += f"ID: <code>{u['id']}</code>\n"
+            
+    if len(users_data) > 30: text += "...и другие."
     await call.message.answer(text, parse_mode="HTML")
     await call.answer()
 
@@ -417,7 +464,8 @@ async def rules(m: types.Message):
     await m.answer(text, parse_mode="HTML")
 
 @dp.message(F.text == "🆘 Поддержка")
-async def support(m: types.Message): await m.answer("Поддержка: @aoswat")
+async def support(m: types.Message): 
+    await m.answer("Поддержка: @aoswat")
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
