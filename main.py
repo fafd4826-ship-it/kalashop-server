@@ -111,8 +111,8 @@ async def process_get_code(call: types.CallbackQuery):
 @app.on_event("startup")
 async def on_start():
     await bot.delete_webhook(drop_pending_updates=True)
-    await asyncio.sleep(1.5) 
-    await refresh()
+    # Запускаем обновление каталога в фоне, чтобы сервер не висел 50 секунд
+    asyncio.create_task(refresh()) 
     start_scheduler()
     asyncio.create_task(dp.start_polling(bot))
     class UserState(StatesGroup):
