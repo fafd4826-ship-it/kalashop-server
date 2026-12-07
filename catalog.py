@@ -7,7 +7,8 @@ from config import MIN_SELLER_REVIEWS, STAR_RATE_RUB, MIN_QUALITY_SCORE
 
 CATALOG = []
 
-PHONE_CODES = {
+# СЛОВАРЬ ВСЕХ СТРАН (чтобы код всегда был +1, +7, +998 и т.д.)
+COUNTRY_CODES = {
     "RU": "+7", "US": "+1", "CA": "+1", "GB": "+44", "UA": "+380", "BY": "+375", 
     "UZ": "+998", "KZ": "+7", "IN": "+91", "DE": "+49", "FR": "+33", "IT": "+39", 
     "ES": "+34", "TR": "+90", "BR": "+55", "PL": "+48", "NL": "+31", "SE": "+46", 
@@ -29,6 +30,15 @@ PHONE_CODES = {
     "BO": "+591", "CL": "+56", "AR": "+54", "UY": "+598", "PY": "+595"
 }
 
+# Если API отдает полное название, переводим в код
+NAME_TO_CODE = {
+    "RUSSIA": "RU", "UNITED STATES": "US", "USA": "US", "CANADA": "CA", "INDIA": "IN",
+    "GERMANY": "DE", "FRANCE": "FR", "ITALY": "IT", "SPAIN": "ES", "UKRAINE": "UA",
+    "KAZAKHSTAN": "KZ", "UZBEKISTAN": "UZ", "BELARUS": "BY", "TURKEY": "TR", "BRAZIL": "BR",
+    "POLAND": "PL", "NETHERLANDS": "NL", "BELGIUM": "BE", "SWEDEN": "SE", "NORWAY": "NO",
+    "FINLAND": "FI", "DENMARK": "DK", "SWITZERLAND": "CH", "AUSTRIA": "AT", "PORTUGAL": "PT"
+}
+
 async def refresh():
     global CATALOG
     try:
@@ -44,35 +54,26 @@ async def refresh():
         try:
             seller = item.get("seller") or {}
             if seller.get("positive_feedback", 0) < MIN_SELLER_REVIEWS: continue
-                
             quality = item.get('telegram_quality_score') or 0
             if quality < MIN_QUALITY_SCORE: continue
                 
             item_id = item.get("item_id", 0)
             
-            # Берем спамблок прямо из списка (без лишних запросов)
+            # Спамблок берем напрямую из списка
             raw_spam = item.get("telegram_spam_block", -1)
             spamblock = (raw_spam != -1 and raw_spam != 0) 
             
-            country_code_raw = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
-            country_code = str(country_code_raw).upper().strip()
+            # Определяем страну и код
+            country_raw = str(item.get("telegram_country") or item.get("origin") or "UNKNOWN").upper().strip()
+            country_code = NAME_TO_CODE.get(country_raw, country_raw)
+            prefix = COUNTRY_CODES.get(country_code, "+")
             
-            prefix = PHONE_CODES.get(country_code, "+")
-            
-            reg_date = item.get("telegram_registration_date")
-            if not reg_date: reg_date = item.get("published_date", 0)
-                
-            if reg_date:
-                try: age_days = (now - float(reg_date)) / 86400
-                except: age_days = 0
-            else: age_days = 0
+            reg_date = item.get("telegram_registration_date") or item.get("published_date", 0)
+            age_days = (now - float(reg_date)) / 86400 if reg_date else 0
             
             is_premium = bool(item.get("telegram_premium", False))
             premium_expires = item.get("telegram_premium_expires")
-            if is_premium and premium_expires:
-                try: premium_days = (float(premium_expires) - now) / 86400
-                except: premium_days = 0
-            else: premium_days = 0
+            premium_days = (float(premium_expires) - now) / 86400 if is_premium and premium_expires else 0
             
             price_rub = item.get("price", 0)
             cost_in_stars = price_rub / STAR_RATE_RUB
@@ -80,23 +81,15 @@ async def refresh():
             price_stars = math.ceil(cost_in_stars + dynamic_profit)
             
             good.append({
-                "item_id": item_id, 
-                "price_rub": price_rub, 
-                "price_stars": price_stars,
-                "country": country_code, 
-                "phone_prefix": prefix, 
-                "country_code": prefix,
-                "description": "", 
-                "quality_score": quality, 
-                "age_days": age_days,
-                "is_premium": is_premium, 
-                "premium_days": premium_days, 
-                "spamblock": spamblock
+                "item_id": item_id, "price_rub": price_rub, "price_stars": price_stars,
+                "country": country_code, "phone_prefix": prefix, "country_code": prefix,
+                "description": "", "quality_score": quality, "age_days": age_days,
+                "is_premium": is_premium, "premium_days": premium_days, "spamblock": spamblock
             })
         except Exception as e:
             continue
             
-    print(f"📦 В КАТАЛОГЕ ПОСЛЕ ФИЛЬТРОВ: {len(good)} аккаунтов")
+    print(f"📦 В КАТАЛОГЕ: {len(good)} аккаунтов")
     CATALOG.clear()
     CATALOG.extend(good)
 
