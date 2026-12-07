@@ -19,10 +19,12 @@ def get_user(user_id):
 def update_balance(user_id, amount):
     users_col.update_one({"_id": str(user_id)}, {"$inc": {"balance": amount}}, upsert=True)
 
+def save_username(user_id, username):
+    if username:
+        users_col.update_one({"_id": str(user_id)}, {"$set": {"username": username}}, upsert=True)
+
 def add_referral(user_id, referrer_id):
-    # Записываем, кто пригласил
     users_col.update_one({"_id": str(user_id)}, {"$set": {"referred_by": str(referrer_id)}})
-    # Добавляем юзера в список рефералов пригласившего
     users_col.update_one({"_id": str(referrer_id)}, {"$push": {"referrals": str(user_id)}})
 
 def add_purchase(user_id, username, item_id, price, phone):
@@ -31,9 +33,9 @@ def add_purchase(user_id, username, item_id, price, phone):
         "date": datetime.datetime.now().strftime("%d.%m.%Y %H:%M")
     }
     users_col.update_one({"_id": str(user_id)}, {"$push": {"purchases": purchase}}, upsert=True)
-    users_col.update_one({"_id": str(user_id)}, {"$set": {"username": username}})
+    if username and username != "unknown":
+        users_col.update_one({"_id": str(user_id)}, {"$set": {"username": username}})
     
-    # Начисляем 2% рефереру
     user = get_user(user_id)
     referrer = user.get("referred_by")
     if referrer:
@@ -59,3 +61,26 @@ def use_promo(code):
 
 def get_all_users():
     return [user["_id"] for user in users_col.find({})]
+
+# НОВЫЕ ФУНКЦИИ ДЛЯ АДМИНКИ
+def get_all_users_with_names():
+    users = users_col.find({})
+    result = []
+    for u in users:
+        result.append({
+            "id": u["_id"],
+            "username": u.get("username", None)
+        })
+    return result
+
+def get_all_purchases():
+    users = users_col.find({})
+    result = []
+    for u in users:
+        for p in u.get("purchases", []):
+            result.append({
+                "buyer": u.get("username", u["_id"]),
+                "price": p.get("price", 0),
+                "date": p.get("date", "")
+            })
+    return result
