@@ -3,11 +3,10 @@ import time
 import re
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from lolz import search_telegram
-from config import MIN_SELLER_REVIEWS, STAR_RATE_RUB, MIN_QUALITY_SCORE
+from config import MIN_SELLER_REVIEWS, MIN_QUALITY_SCORE
 
 CATALOG = []
 
-# СЛОВАРЬ ВСЕХ СТРАН (чтобы код всегда был +1, +7, +998 и т.д.)
 COUNTRY_CODES = {
     "RU": "+7", "US": "+1", "CA": "+1", "GB": "+44", "UA": "+380", "BY": "+375", 
     "UZ": "+998", "KZ": "+7", "IN": "+91", "DE": "+49", "FR": "+33", "IT": "+39", 
@@ -30,7 +29,6 @@ COUNTRY_CODES = {
     "BO": "+591", "CL": "+56", "AR": "+54", "UY": "+598", "PY": "+595"
 }
 
-# Если API отдает полное название, переводим в код
 NAME_TO_CODE = {
     "RUSSIA": "RU", "UNITED STATES": "US", "USA": "US", "CANADA": "CA", "INDIA": "IN",
     "GERMANY": "DE", "FRANCE": "FR", "ITALY": "IT", "SPAIN": "ES", "UKRAINE": "UA",
@@ -59,13 +57,17 @@ async def refresh():
                 
             item_id = item.get("item_id", 0)
             
-            # Спамблок берем напрямую из списка
+            # Спамблок
             raw_spam = item.get("telegram_spam_block", -1)
             spamblock = (raw_spam != -1 and raw_spam != 0) 
             
-            # Определяем страну и код
+            # Страна
             country_raw = str(item.get("telegram_country") or item.get("origin") or "UNKNOWN").upper().strip()
             country_code = NAME_TO_CODE.get(country_raw, country_raw)
+            
+            if country_code not in COUNTRY_CODES:
+                continue
+                
             prefix = COUNTRY_CODES.get(country_code, "+")
             
             reg_date = item.get("telegram_registration_date") or item.get("published_date", 0)
@@ -75,10 +77,16 @@ async def refresh():
             premium_expires = item.get("telegram_premium_expires")
             premium_days = (float(premium_expires) - now) / 86400 if is_premium and premium_expires else 0
             
+            # --- НОВАЯ МАТЕМАТИКА ЦЕН ---
             price_rub = item.get("price", 0)
-            cost_in_stars = price_rub / STAR_RATE_RUB
-            dynamic_profit = max(10, math.ceil(cost_in_stars * 0.08))
-            price_stars = math.ceil(cost_in_stars + dynamic_profit)
+            cost_in_stars = price_rub / 1.4 # Курс 1.4 рубля за звезду
+            
+            # Прибавляем 10 звезд
+            price_stars = math.ceil(cost_in_stars + 10)
+            
+            # Если дороже 100 звезд, накидываем 5%
+            if price_stars > 100:
+                price_stars = math.ceil(price_stars * 1.05)
             
             good.append({
                 "item_id": item_id, "price_rub": price_rub, "price_stars": price_stars,
