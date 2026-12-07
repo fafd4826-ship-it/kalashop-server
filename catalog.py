@@ -2,12 +2,11 @@ import math
 import time
 import re
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from lolz import search_telegram, get_item_info
+from lolz import search_telegram
 from config import MIN_SELLER_REVIEWS, STAR_RATE_RUB, MIN_QUALITY_SCORE
 
 CATALOG = []
 
-# ПОЛНЫЙ СЛОВАРЬ КОДОВ СТРАН
 PHONE_CODES = {
     "RU": "+7", "US": "+1", "CA": "+1", "GB": "+44", "UA": "+380", "BY": "+375", 
     "UZ": "+998", "KZ": "+7", "IN": "+91", "DE": "+49", "FR": "+33", "IT": "+39", 
@@ -51,17 +50,13 @@ async def refresh():
                 
             item_id = item.get("item_id", 0)
             
-            # Запрашиваем доп. инфу (там может быть точный спамблок)
-            item_info = await get_item_info(item_id)
-            
-            # ИСПРАВЛЕНИЕ: Правильное поле telegram_spam_block и проверка на -1
-            raw_spam = item_info.get("telegram_spam_block", item.get("telegram_spam_block", -1))
+            # Берем спамблок прямо из списка (без лишних запросов)
+            raw_spam = item.get("telegram_spam_block", -1)
             spamblock = (raw_spam != -1 and raw_spam != 0) 
             
             country_code_raw = item.get("telegram_country") or item.get("origin") or "UNKNOWN"
             country_code = str(country_code_raw).upper().strip()
             
-            # Жесткая привязка кода страны
             prefix = PHONE_CODES.get(country_code, "+")
             
             reg_date = item.get("telegram_registration_date")
