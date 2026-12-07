@@ -16,6 +16,7 @@ from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_cod
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 
+# Фикс для IPv6
 orig_getaddrinfo = socket.getaddrinfo
 def getaddrinfo_ipv4(host, port, family=0, type=0, proto=0, flags=0):
     return orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
@@ -36,11 +37,19 @@ async def api_ping(): return {"status": "ok"}
 @app.get("/api/catalog")
 async def api_catalog(category: str = "all", country: str = None, q: str = None):
     items = CATALOG
-    if category == "new": items = [i for i in items if i["age_days"] < 30]
-    elif category == "aged": items = [i for i in items if i["age_days"] >= 30]
-    elif category == "premium": items = [i for i in items if i["is_premium"] and i["premium_days"] >= 1]
-    if country: items = [i for i in items if country.lower() in (i["country"] or "").lower() or country in (i["phone_prefix"] or "")]
-    if q: items = [i for i in items if q.lower() in (i["description"] or "").lower()]
+    # ЖЕСТКАЯ СОРТИРОВКА
+    if category == "new": 
+        items = [i for i in items if i["age_days"] < 30]
+    elif category == "aged": 
+        items = [i for i in items if i["age_days"] >= 30]
+    elif category == "premium": 
+        items = [i for i in items if i["is_premium"] and i["premium_days"] >= 1]
+        
+    if country: 
+        items = [i for i in items if country.lower() in (i["country"] or "").lower() or country in (i["phone_prefix"] or "")]
+    if q: 
+        items = [i for i in items if q.lower() in (i["description"] or "").lower()]
+        
     return {"items": items}
 
 @app.post("/api/buy")
@@ -67,10 +76,11 @@ async def api_buy(request: Request):
 
 async def process_buy(user_id, item_id, price, price_rub, username):
     try:
+        # СКРЫВАЕМ ОШИБКУ Lolzteam ОТ ПОЛЬЗОВАТЕЛЯ
         lolz_balance = await get_lolz_balance()
         if lolz_balance < price_rub:
             update_balance(user_id, price)
-            await bot.send_message(user_id, f"❌ <b>Аккаунт временно недоступен!</b>\nНа складе закончились средства для выкупа. Попробуйте выбрать другой аккаунт.\n\n⭐ {price} звезд возвращены на ваш баланс.", parse_mode="HTML")
+            await bot.send_message(user_id, f"❌ <b>Аккаунт временно недоступен!</b>\nПопробуйте выбрать другой аккаунт.\n\n⭐ {price} звезд возвращены на ваш баланс.", parse_mode="HTML")
             return
 
         await bot.send_message(user_id, f"⏳ <b>Покупаю аккаунт...</b>\nID: {item_id}. Подождите.", parse_mode="HTML")
@@ -118,8 +128,7 @@ async def on_start():
     asyncio.create_task(refresh())
     start_scheduler()
     asyncio.create_task(dp.start_polling(bot))
-
-class UserState(StatesGroup):
+    class UserState(StatesGroup):
     waiting_deposit = State()
     waiting_promo_code = State()
     admin_test_id = State()
