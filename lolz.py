@@ -83,7 +83,7 @@ async def get_item_info(item_id: int):
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
         try:
-            # 1. Пробуем запросить код (GET-запрос, как в документации)
+            # 1. Пробуем получить код
             r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
             
             if r.status_code == 200:
@@ -92,15 +92,16 @@ async def get_telegram_code(item_id: int):
                 if code: return code
                 
                 # 2. Если код пустой - сбрасываем сессии и пробуем снова
+                print(f"Код пустой для {item_id}. Сбрасываем сессии...")
                 await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
-                await asyncio.sleep(5)
+                await asyncio.sleep(5) # Ждем 5 секунд
                 
                 r2 = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
                 if r2.status_code == 200:
                     code2 = r2.json().get("code")
                     if code2: return code2
                     
-                return "Код не получен. Попробуйте 'Запросить еще раз'."
+                return "Код не получен. Продавец не сбросил сессии. Напишите в поддержку."
             else:
                 return f"Ошибка API: {r.text}"
         except Exception as e:
@@ -115,7 +116,7 @@ async def get_telegram_code_by_phone(phone: str):
                 items = r.json().get("items", [])
                 for item in items:
                     item_phone = str(item.get("telegram_phone", "")).replace("+", "")
-                    if clean_phone in item_phone or item_phone in clean_phone:
+                    if clean_phone in item_phone or item_phone in item_clean:
                         return await get_telegram_code(item["item_id"])
             return f"Аккаунт с номером {phone} не найден."
         except Exception as e:
