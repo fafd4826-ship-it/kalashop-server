@@ -81,12 +81,20 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# УМНОЕ ПОЛУЧЕНИЕ КОДА (Сброс сессий и повторные попытки)
+# САМАЯ ВАЖНАЯ ФУНКЦИЯ (Сброс сессий + 5 попыток)
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
+        # 1. Принудительно сбрасываем все старые сессии
+        try:
+            print(f"Сброс авторизаций для {item_id}...")
+            await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
+            await asyncio.sleep(3) # Ждем 3 секунды, чтобы Lolzteam обновил данные
+        except Exception as e:
+            print(f"Ошибка при сбросе сессий: {e}")
+
+        # 2. Пытаемся получить код (до 5 раз)
         for attempt in range(5):
             try:
-                # 1. Запрашиваем код (GET)
                 r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
                 
                 if r.status_code == 200:
@@ -95,19 +103,14 @@ async def get_telegram_code(item_id: int):
                     if code:
                         return code
                 
-                # 2. Если кода нет, сбрасываем сессии (только со 2-й попытки)
-                if attempt == 1: 
-                    print(f"Код не получен для {item_id}. Сброс сессий...")
-                    await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
-                
-                # Ждем 3 секунды перед следующей попыткой
+                # Если кода нет, ждем 3 секунды и пробуем снова
                 await asyncio.sleep(3)
                 
             except Exception as e:
                 print(f"Ошибка при получении кода (попытка {attempt+1}): {e}")
                 await asyncio.sleep(3)
                 
-    return "Код не получен. Продавец не сбросил сессии. Напишите в поддержку."
+    return "Код не получен. На аккаунте висят чужие сессии. Напишите в поддержку Lolzteam с ID аккаунта."
 
 async def get_telegram_code_by_phone(phone: str):
     clean_phone = re.sub(r'\D', '', phone)
