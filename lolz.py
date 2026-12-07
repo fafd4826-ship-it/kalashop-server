@@ -11,7 +11,7 @@ HEADERS = {
 }
 
 def get_client():
-    # Жестко используем прокси для всех запросов
+    # Используем твой мобильный прокси
     return httpx.AsyncClient(proxy=PROXY_URL, timeout=40.0)
 
 async def get_balance_id():
@@ -68,7 +68,7 @@ async def fast_buy(item_id: int, price: float):
                 raise Exception(f"{error_msg} (Код {r.status_code})")
             return r.json()
         except httpx.TimeoutException:
-            raise Exception("Таймаут при покупке (прокси тупит).")
+            raise Exception("Сервер Lolzteam не ответил вовремя (таймаут).")
 
 async def get_item_info(item_id: int):
     async with get_client() as client:
@@ -80,17 +80,17 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# ЖЕСТКИЙ ЗАПРОС КОДА (Сброс + Ожидание + Повторы)
+# УМНОЕ ПОЛУЧЕНИЕ КОДА (Сброс сессий + 10 попыток)
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
+        # 1. Сбрасываем старые сессии
         try:
-            # 1. Сброс всех сессий
             await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
-            await asyncio.sleep(5) # Ждем 5 секунд, чтобы Lolzteam обработал сброс
+            await asyncio.sleep(4)
         except:
             pass
 
-        # 2. Пытаемся получить код (10 попыток по 3 секунды = 30 секунд ожидания)
+        # 2. Пытаемся получить код (10 попыток по 3 секунды = 30 сек)
         for attempt in range(10):
             try:
                 r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
@@ -101,13 +101,11 @@ async def get_telegram_code(item_id: int):
                     if code:
                         return code
                 
-                # Если кода нет, ждем и пробуем снова
                 await asyncio.sleep(3)
-                
             except Exception as e:
                 await asyncio.sleep(3)
                 
-    return "Код не получен. Прокси не помог. Нужен резидентский прокси."
+    return "Код не получен. Подождите минуту и нажмите 'Запросить еще раз'."
 
 async def get_telegram_code_by_phone(phone: str):
     clean_phone = re.sub(r'\D', '', phone)
