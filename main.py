@@ -36,11 +36,20 @@ async def api_ping(): return {"status": "ok"}
 @app.get("/api/catalog")
 async def api_catalog(category: str = "all", country: str = None, q: str = None):
     items = CATALOG
-    if category == "new": items = [i for i in items if i["age_days"] < 30]
-    elif category == "aged": items = [i for i in items if i["age_days"] >= 90]
-    elif category == "premium": items = [i for i in items if i["is_premium"] and i["premium_days"] >= 1]
-    if country: items = [i for i in items if country.lower() in (i["country"] or "").lower() or country in (i["phone_prefix"] or "")]
-    if q: items = [i for i in items if q.lower() in (i["description"] or "").lower()]
+    
+    # ЖЕСТКАЯ СОРТИРОВКА
+    if category == "new": 
+        items = [i for i in items if i["age_days"] < 30]
+    elif category == "aged": 
+        items = [i for i in items if i["age_days"] >= 30]
+    elif category == "premium": 
+        items = [i for i in items if i["is_premium"] and i["premium_days"] >= 1]
+        
+    if country: 
+        items = [i for i in items if country.lower() in (i["country"] or "").lower() or country in (i["phone_prefix"] or "")]
+    if q: 
+        items = [i for i in items if q.lower() in (i["description"] or "").lower()]
+        
     return {"items": items}
 
 @app.post("/api/buy")
