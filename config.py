@@ -8,6 +8,6 @@ MIN_QUALITY_SCORE = 0
 ADMIN_ID = 8840074392 
 
 # НОВЫЙ МОБИЛЬНЫЙ ПРОКСИ
-PROXY_URL = "http://Hak6Ah:byuDuSUtuMyc@mproxy.site:15172"
+PROXY_URL = "http://H7DWoF:z1wenC@193.32.154.153:9098"
 
 MONGO_URL = "mongodb+srv://fafd4826_db_user:KvKDCESqrNJpZTWj@cluster0.3fzzjbk.mongodb.net/?retryWrites=true&w=majority"
