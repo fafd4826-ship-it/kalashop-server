@@ -12,11 +12,10 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from catalog import CATALOG, start_scheduler, refresh
 from config import BOT_TOKEN, WEBAPP_URL, ADMIN_ID
 from db import get_user, update_balance, add_purchase, get_user_purchases, create_promo, use_promo, get_all_users, add_referral, save_username, get_all_users_with_names, get_all_purchases
-from lolz import fast_buy, get_telegram_code, get_lolz_balance, get_telegram_code_by_phone, get_item_info, get_qr_login
+from lolz import fast_buy, get_lolz_balance, get_item_info, get_qr_login
 import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 
-# Фикс для IPv6
 orig_getaddrinfo = socket.getaddrinfo
 def getaddrinfo_ipv4(host, port, family=0, type=0, proto=0, flags=0):
     return orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
@@ -87,6 +86,7 @@ async def process_buy(user_id, item_id, price, price_rub, username):
         add_purchase(user_id, username, item_id, price, phone)
         save_username(user_id, username)
 
+        # ЗДЕСЬ ИЗМЕНЕН ТЕКСТ КНОПКИ!
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить QR-код", callback_data=f"getcode_{item_id}")]])
         await bot.send_message(user_id, f"✅ <b>Аккаунт успешно куплен!</b>\n\n📱 Номер: <code>{phone}</code>\n\nНажмите кнопку ниже, чтобы сгенерировать QR-код для входа.", reply_markup=kb, parse_mode="HTML")
     except Exception as e:
@@ -105,7 +105,8 @@ async def process_get_code(call: types.CallbackQuery):
     try: await call.message.edit_text(f"{old_text}\n\n⏳ <b>Генерирую QR-код для входа...</b>", parse_mode="HTML")
     except: pass
     
-    result = await get_qr_login(item_id)
+    # Передаем ID аккаунта и телефон (если нужно)
+    result = await get_qr_login(item_id, "")
     
     if "error" in result:
         new_text = f"{old_text}\n\n<b>Ошибка:</b> <code>{result['error']}</code>"
@@ -280,7 +281,10 @@ async def account_details(call: types.CallbackQuery):
     phone = parts[2]
     
     text = f"✅ <b>Информация об аккаунте</b>\n\n📱 Номер: <code>{phone}</code>"
+    
+    # ЗДЕСЬ ТОЖЕ ИЗМЕНЕН ТЕКСТ КНОПКИ!
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📩 Получить QR-код", callback_data=f"getcode_{item_id}")]])
+    
     await call.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     await call.answer()
 
@@ -369,32 +373,12 @@ async def admin_test_id(call: types.CallbackQuery, state: FSMContext):
     await call.message.answer("Введите ID аккаунта из Lolzteam (например, 276365581):")
     await call.answer()
 
-@dp.message(UserState.admin_test_id)
-async def process_admin_test_id(m: types.Message, state: FSMContext):
-    if m.from_user.id != ADMIN_ID: return
-    if not m.text.isdigit():
-        return await m.answer("Введите числовой ID.")
-    item_id = int(m.text)
-    await state.clear()
-    await m.answer(f"⏳ Пробую запросить код для ID {item_id}...")
-    code = await get_telegram_code(item_id)
-    await m.answer(f"Результат для ID {item_id}:\n<code>{code}</code>", parse_mode="HTML")
-
 @dp.callback_query(F.data == "admin_test_phone")
 async def admin_test_phone(call: types.CallbackQuery, state: FSMContext):
     if call.from_user.id != ADMIN_ID: return
     await state.set_state(UserState.admin_test_phone)
     await call.message.answer("Введите номер телефона аккаунта (например, 79991234567):")
     await call.answer()
-
-@dp.message(UserState.admin_test_phone)
-async def process_admin_test_phone(m: types.Message, state: FSMContext):
-    if m.from_user.id != ADMIN_ID: return
-    phone = m.text
-    await state.clear()
-    await m.answer(f"⏳ Пробую запросить код для номера {phone}...")
-    code = await get_telegram_code_by_phone(phone)
-    await m.answer(f"Результат для {phone}:\n<code>{code}</code>", parse_mode="HTML")
 
 @dp.callback_query(F.data == "admin_create_promo")
 async def admin_promo_start(call: types.CallbackQuery, state: FSMContext):
