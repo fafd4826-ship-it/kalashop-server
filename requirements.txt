@@ -5,3 +5,4 @@ httpx[socks]
 apscheduler
 pymongo
 certifi
+qrcode[pil]
