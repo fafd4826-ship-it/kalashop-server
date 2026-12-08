@@ -6,3 +6,4 @@ apscheduler
 pymongo
 certifi
 qrcode[pil]
+telethon
