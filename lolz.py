@@ -1,6 +1,8 @@
 import httpx
 import re
 import asyncio
+import io
+import qrcode
 from config import LOLZTEAM_TOKEN, PROXY_URL
 
 BASE_URL = "https://api.lzt.market"
@@ -11,7 +13,6 @@ HEADERS = {
 }
 
 def get_client():
-    # Используем твой мобильный прокси
     return httpx.AsyncClient(proxy=PROXY_URL, timeout=40.0)
 
 async def get_balance_id():
@@ -52,11 +53,9 @@ async def fast_buy(item_id: int, price: float):
         try:
             balance_id = await get_balance_id()
             payload = {"price": float(price)}
-            if balance_id:
-                payload["balance_id"] = balance_id
+            if balance_id: payload["balance_id"] = balance_id
 
             r = await client.post(f"{BASE_URL}/{item_id}/fast-buy", headers=HEADERS, json=payload)
-            
             if r.status_code != 200:
                 error_msg = "Неизвестная ошибка"
                 try:
@@ -80,31 +79,46 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# УМНОЕ ПОЛУЧЕНИЕ КОДА (Сброс сессий + 10 попыток)
+# НОВАЯ ФУНКЦИЯ ДЛЯ QR-ВХОДА
+async def get_qr_login(item_id: int):
+    async with get_client() as client:
+        try:
+            r = await client.post(f"{BASE_URL}/{item_id}/qr-login", headers=HEADERS, json={})
+            
+            if r.status_code == 200:
+                data = r.json()
+                token = data.get("token") or data.get("data", {}).get("token")
+                
+                if token:
+                    login_url = f"tg://login?token={token}"
+                    
+                    qr = qrcode.QRCode(version=1, box_size=10, border=4)
+                    qr.add_data(login_url)
+                    qr.make(fit=True)
+                    img = qr.make_image(fill_color="black", back_color="white")
+                    
+                    buf = io.BytesIO()
+                    img.save(buf, format="PNG")
+                    buf.seek(0)
+                    
+                    return {"url": login_url, "qr_image": buf}
+                
+            return {"error": f"Ошибка API: {r.text}"}
+        except Exception as e:
+            return {"error": f"Ошибка сети: {e}"}
+
 async def get_telegram_code(item_id: int):
     async with get_client() as client:
-        # 1. Сбрасываем старые сессии
-        try:
-            await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
-            await asyncio.sleep(4)
-        except:
-            pass
-
-        # 2. Пытаемся получить код (10 попыток по 3 секунды = 30 сек)
-        for attempt in range(10):
+        for attempt in range(5):
             try:
                 r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
-                
                 if r.status_code == 200:
-                    data = r.json()
-                    code = data.get("code")
-                    if code:
-                        return code
-                
+                    code = r.json().get("code")
+                    if code: return code
+                if attempt == 1: 
+                    await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
                 await asyncio.sleep(3)
-            except Exception as e:
-                await asyncio.sleep(3)
-                
+            except: await asyncio.sleep(3)
     return "Код не получен. Подождите минуту и нажмите 'Запросить еще раз'."
 
 async def get_telegram_code_by_phone(phone: str):
