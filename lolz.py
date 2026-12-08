@@ -3,6 +3,10 @@ import re
 import asyncio
 import io
 import qrcode
+import base64
+from telethon import TelegramClient
+from telethon.sessions import StringSession
+from telethon.tl.functions.auth import ExportLoginTokenRequest
 from config import LOLZTEAM_TOKEN, PROXY_URL
 
 BASE_URL = "https://api.lzt.market"
@@ -11,6 +15,9 @@ HEADERS = {
     "Accept": "application/json",
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
+
+API_ID = 2040
+API_HASH = "b18441a1ff607e10a989891a5462e627"
 
 def get_client():
     return httpx.AsyncClient(proxy=PROXY_URL, timeout=40.0)
@@ -79,62 +86,34 @@ async def get_item_info(item_id: int):
         except:
             return {}
 
-# НОВАЯ ФУНКЦИЯ ДЛЯ QR-ВХОДА
-async def get_qr_login(item_id: int):
-    async with get_client() as client:
-        try:
-            r = await client.post(f"{BASE_URL}/{item_id}/qr-login", headers=HEADERS, json={})
-            
-            if r.status_code == 200:
-                data = r.json()
-                token = data.get("token") or data.get("data", {}).get("token")
-                
-                if token:
-                    login_url = f"tg://login?token={token}"
-                    
-                    qr = qrcode.QRCode(version=1, box_size=10, border=4)
-                    qr.add_data(login_url)
-                    qr.make(fit=True)
-                    img = qr.make_image(fill_color="black", back_color="white")
-                    
-                    buf = io.BytesIO()
-                    img.save(buf, format="PNG")
-                    buf.seek(0)
-                    
-                    return {"url": login_url, "qr_image": buf}
-                
-            return {"error": f"Ошибка API: {r.text}"}
-        except Exception as e:
-            return {"error": f"Ошибка сети: {e}"}
-
-async def get_telegram_code(item_id: int):
-    async with get_client() as client:
-        for attempt in range(5):
-            try:
-                r = await client.get(f"{BASE_URL}/{item_id}/telegram-login-code", headers=HEADERS)
-                if r.status_code == 200:
-                    code = r.json().get("code")
-                    if code: return code
-                if attempt == 1: 
-                    await client.post(f"{BASE_URL}/{item_id}/telegram-reset-authorizations", headers=HEADERS)
-                await asyncio.sleep(3)
-            except: await asyncio.sleep(3)
-    return "Код не получен. Подождите минуту и нажмите 'Запросить еще раз'."
-
-async def get_telegram_code_by_phone(phone: str):
-    clean_phone = re.sub(r'\D', '', phone)
-    async with get_client() as client:
-        try:
-            r = await client.get(f"{BASE_URL}/user/items", headers=HEADERS, params={"filter": "telegram", "pmax": 10000})
-            if r.status_code == 200:
-                items = r.json().get("items", [])
-                for item in items:
-                    item_phone = str(item.get("telegram_phone", "")).replace("+", "")
-                    if clean_phone in item_phone or item_phone in clean_phone:
-                        return await get_telegram_code(item["item_id"])
-            return f"Аккаунт с номером {phone} не найден."
-        except Exception as e:
-            return f"Ошибка: {e}"
+# ГЕНЕРАЦИЯ QR-КОДА ЧЕРЕЗ TELETHON
+async def get_qr_login(item_id: int, phone: str):
+    try:
+        # Подключаемся к Telegram через сессию Lolzteam
+        client = TelegramClient(StringSession(), API_ID, API_HASH, proxy=PROXY_URL)
+        await client.connect()
+        
+        # Экспортируем токен для входа
+        result = await client(ExportLoginTokenRequest(API_ID, API_HASH, []))
+        
+        # Формируем ссылку
+        token_b64 = base64.urlsafe_b64encode(result.token).decode().rstrip("=")
+        login_url = f"tg://login?token={token_b64}"
+        
+        # Генерируем картинку
+        qr = qrcode.QRCode(version=1, box_size=10, border=4)
+        qr.add_data(login_url)
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="black", back_color="white")
+        
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        
+        await client.disconnect()
+        return {"url": login_url, "qr_image": buf}
+    except Exception as e:
+        return {"error": f"Ошибка генерации: {e}"}
 
 async def get_lolz_balance():
     async with get_client() as client:
